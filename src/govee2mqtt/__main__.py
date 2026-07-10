@@ -1,0 +1,350 @@
+"""Entry point for govee2mqtt service."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import signal
+import sys
+from pathlib import Path
+
+from govee2mqtt import __version__
+from govee2mqtt.config import Config
+from govee2mqtt.hass.mqtt_client import MqttClient
+from govee2mqtt.hass.router import HASS_REGISTER_DELAY, HassRouter
+from govee2mqtt.iot_api.client import IotClient, download_amazon_root_ca, extract_p12_to_pem
+from govee2mqtt.iot_api.models import IotStatePacket, merge_iot_state
+from govee2mqtt.lan_api.client import LanClient
+from govee2mqtt.lan_api.models import LanDevice
+from govee2mqtt.platform_api.client import GoveeApiClient
+from govee2mqtt.service.state_manager import StateManager
+from govee2mqtt.undoc_api.client import GoveeUndocApi
+from govee2mqtt.web.server import start_web_server
+
+logger = logging.getLogger("govee2mqtt")
+
+POLL_INTERVAL = 30  # seconds
+
+
+async def periodic_state_poll(
+    state_manager: StateManager, router: HassRouter
+) -> None:
+    """Periodically poll device state (LAN-first for LAN devices)."""
+    # Initial delay to let startup complete
+    await asyncio.sleep(20)
+    while True:
+        try:
+            await state_manager.poll_all_devices()
+            await router.notify_all_states()
+        except Exception as exc:
+            logger.error("Error in periodic poll: %s", exc)
+        await asyncio.sleep(POLL_INTERVAL)
+
+
+async def periodic_device_discovery(state_manager: StateManager) -> None:
+    """Periodically re-enumerate devices from the Platform API."""
+    while True:
+        await asyncio.sleep(600)
+        try:
+            await state_manager.enumerate_devices()
+        except Exception as exc:
+            logger.error("Error in periodic device discovery: %s", exc)
+
+
+async def mqtt_message_loop(mqtt: MqttClient, router: HassRouter) -> None:
+    """Listen for MQTT messages and dispatch them."""
+    async for message in mqtt.client.messages:
+        topic = str(message.topic)
+        raw_payload = message.payload
+        if isinstance(raw_payload, bytes):
+            payload_str = raw_payload.decode("utf-8", errors="replace")
+        elif raw_payload is None:
+            payload_str = ""
+        else:
+            payload_str = str(raw_payload)
+        try:
+            await router.dispatch_message(topic, payload_str)
+        except Exception as exc:
+            logger.error("Error dispatching %s: %s", topic, exc)
+
+
+async def start_lan_client(
+    config: Config, state_manager: StateManager
+) -> LanClient | None:
+    """Start LAN discovery if enabled. Returns the client or None."""
+    if not config.lan_enabled:
+        logger.info("LAN API disabled via config")
+        return None
+
+    lan_client = LanClient(
+        broadcast_all=config.lan_broadcast_all,
+        broadcast_global=config.lan_broadcast_global,
+    )
+
+    async def on_device_discovered(lan_dev: LanDevice) -> None:
+        device = state_manager.get_device_by_id(lan_dev.device)
+        if device is None:
+            # Device not yet in registry — create it from LAN info
+            device = state_manager.get_or_create_device(lan_dev.sku, lan_dev.device)
+        device.set_lan_device(lan_dev)
+        logger.info("LAN discovered: %s at %s", device, lan_dev.ip)
+
+        # Query initial status
+        try:
+            status = await lan_client.query_status(lan_dev, timeout=5.0)
+            if status is not None:
+                device.set_lan_device_status(status)
+                logger.info(
+                    "  LAN status: on=%s brightness=%d color=rgb(%d,%d,%d) kelvin=%d",
+                    status.on,
+                    status.brightness,
+                    status.color.r,
+                    status.color.g,
+                    status.color.b,
+                    status.color_temperature_kelvin,
+                )
+        except Exception as exc:
+            logger.warning("  Failed to get initial LAN status: %s", exc)
+
+    try:
+        await lan_client.start(on_device_discovered)
+    except OSError as exc:
+        logger.warning(
+            "Could not start LAN client (port 4002 in use?): %s. "
+            "Continuing with Platform API only.",
+            exc,
+        )
+        return None
+
+    state_manager.lan_client = lan_client
+
+    # Wait for initial discovery
+    logger.info(
+        "Waiting %ds for LAN device discovery...", config.lan_disco_timeout
+    )
+    await asyncio.sleep(config.lan_disco_timeout)
+    logger.info(
+        "LAN discovery complete: %d device(s) found", lan_client.discovered_count
+    )
+
+    return lan_client
+
+
+async def start_iot_client(
+    config: Config,
+    state_manager: StateManager,
+    router_ref: list[HassRouter | None],
+) -> IotClient | None:
+    """Start IoT MQTT client if credentials are configured. Returns the client or None.
+
+    router_ref is a mutable list containing the HassRouter (or None). Since the IoT
+    client starts before the MQTT router is created, the callback captures router_ref
+    and reads router_ref[0] at call time — it gets set to the real router later.
+    """
+    if not config.iot_enabled:
+        logger.info("IoT API disabled (GOVEE_EMAIL/GOVEE_PASSWORD not set)")
+        return None
+
+    assert config.govee_email is not None
+    assert config.govee_password is not None
+
+    undoc_api = GoveeUndocApi(config.govee_email, config.govee_password)
+    state_manager.undoc_api = undoc_api
+
+    # Login and get IoT credentials
+    login = await undoc_api.login()
+
+    iot_key = await undoc_api.get_iot_key(login.token)
+    logger.info("IoT endpoint: %s", iot_key.endpoint)
+
+    # Extract P12 → PEM files
+    data_dir = Path(config.cache_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    cert_path = data_dir / "iot_cert.pem"
+    key_path = data_dir / "iot_key.pem"
+    extract_p12_to_pem(iot_key.p12, iot_key.p12_pass, cert_path, key_path)
+
+    # Download Amazon Root CA if needed
+    ca_path = data_dir / "AmazonRootCA1.pem"
+    await download_amazon_root_ca(ca_path)
+
+    # Set IoT topics on matching devices
+    await state_manager.enumerate_undoc_devices()
+
+    # Create IoT state update callback
+    async def on_iot_state_update(
+        sku: str, device_id: str, packet: IotStatePacket
+    ) -> None:
+        device = state_manager.get_device_by_id(device_id)
+        if device is None:
+            return
+
+        new_status = merge_iot_state(device.iot_device_status, packet)
+        device.set_iot_device_status(new_status)
+        logger.debug(
+            "IoT state update for %s: on=%s brightness=%d color=(%d,%d,%d) kelvin=%d",
+            device,
+            new_status.on,
+            new_status.brightness,
+            new_status.color.r,
+            new_status.color.g,
+            new_status.color.b,
+            new_status.color_temperature_kelvin,
+        )
+        if router_ref[0] is not None:
+            await router_ref[0].notify_device_state(device)
+
+    # Start IoT client
+    iot_client = IotClient(
+        endpoint=iot_key.endpoint,
+        cert_file=cert_path,
+        key_file=key_path,
+        ca_file=ca_path,
+        account_id=login.account_id,
+        account_topic=login.topic,
+    )
+    await iot_client.start(on_iot_state_update)
+    state_manager.iot_client = iot_client
+    return iot_client
+
+
+async def run() -> None:
+    """Main async entry point."""
+    logger.info("Starting govee2mqtt v%s", __version__)
+
+    # Load config
+    try:
+        config = Config()
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
+
+    # Create API client
+    api_client = GoveeApiClient(config.api_key)
+
+    # Create state manager and enumerate devices
+    state_manager = StateManager(api_client, config.temperature_scale)
+    try:
+        await state_manager.enumerate_devices()
+    except Exception as exc:
+        logger.error("Failed initial device enumeration: %s", exc)
+        sys.exit(1)
+
+    # Log discovered devices
+    for device in state_manager.all_devices():
+        logger.info("Device: %s", device)
+        if device.http_device_info:
+            info = device.http_device_info
+            logger.info(
+                "  Type: %s  RGB: %s  Brightness: %s  ColorTemp: %s",
+                info.device_type.value,
+                info.supports_rgb(),
+                info.supports_brightness(),
+                info.get_color_temperature_range(),
+            )
+
+    # Start LAN client (if enabled)
+    lan_client = await start_lan_client(config, state_manager)
+
+    # Start IoT client (if credentials configured)
+    # router_ref is set after router creation so IoT callbacks can notify HA
+    router_ref: list[HassRouter | None] = [None]
+    iot_client: IotClient | None = None
+    try:
+        iot_client = await start_iot_client(config, state_manager, router_ref)
+    except Exception as exc:
+        logger.warning("IoT client startup failed: %s. Continuing with polling.", exc)
+
+    # Connect MQTT
+    mqtt = MqttClient(
+        host=config.mqtt_host,
+        port=config.mqtt_port,
+        username=config.mqtt_user,
+        password=config.mqtt_password,
+    )
+    await mqtt.connect()
+
+    # Subscribe to command topics
+    await mqtt.subscribe("gv2mqtt/light/+/command")
+    await mqtt.subscribe("gv2mqtt/light/+/command/+")  # segment commands
+    await mqtt.subscribe("gv2mqtt/switch/+/command/+")
+    await mqtt.subscribe("gv2mqtt/number/+/command/+/+")  # work mode numbers
+    await mqtt.subscribe("gv2mqtt/humidifier/+/set-target")
+    await mqtt.subscribe("gv2mqtt/humidifier/+/set-mode")
+    await mqtt.subscribe("gv2mqtt/+/set-temperature/+/+")  # temperature
+    await mqtt.subscribe("gv2mqtt/+/request-platform-data")
+    await mqtt.subscribe("gv2mqtt/+/set-mode-scene")
+    await mqtt.subscribe("gv2mqtt/+/set-work-mode")  # work mode select
+    await mqtt.subscribe(f"{config.hass_disco_prefix}/status")
+
+    # Create router — also wire it into the IoT callback
+    router = HassRouter(mqtt, state_manager, config.hass_disco_prefix)
+    router_ref[0] = router
+
+    # Start web UI — check working dir first (Docker), then relative to source
+    assets_path = Path("assets")
+    if not assets_path.is_dir():
+        assets_path = Path(__file__).resolve().parent.parent.parent / "assets"
+    web_runner = await start_web_server(
+        state_manager, router, config.http_port, assets_path
+    )
+
+    # Wait for startup to settle, then register
+    logger.info(
+        "Waiting %ds before registering with Home Assistant",
+        HASS_REGISTER_DELAY,
+    )
+    await asyncio.sleep(HASS_REGISTER_DELAY)
+    await router.register_with_hass()
+
+    # Start background tasks
+    poll_task = asyncio.create_task(
+        periodic_state_poll(state_manager, router)
+    )
+    disco_task = asyncio.create_task(
+        periodic_device_discovery(state_manager)
+    )
+
+    # Run message loop (blocks until disconnected)
+    try:
+        await mqtt_message_loop(mqtt, router)
+    except Exception as exc:
+        logger.error("MQTT message loop error: %s", exc)
+    finally:
+        poll_task.cancel()
+        disco_task.cancel()
+        await web_runner.cleanup()
+        if iot_client:
+            await iot_client.stop()
+        if lan_client:
+            await lan_client.stop()
+        await api_client.close()
+        await mqtt.disconnect()
+
+
+def main() -> None:
+    """CLI entry point."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    # Suppress noisy httpx request logging
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    loop = asyncio.new_event_loop()
+
+    # Graceful shutdown on SIGTERM/SIGINT
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, lambda: loop.stop())
+
+    try:
+        loop.run_until_complete(run())
+    except KeyboardInterrupt:
+        logger.info("Shutting down")
+    finally:
+        loop.close()
+
+
+if __name__ == "__main__":
+    main()

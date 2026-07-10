@@ -1,0 +1,169 @@
+# govee2mqtt-py
+
+A Python bridge that connects Govee smart devices to Home Assistant via MQTT. Devices appear as native HA entities with auto-discovery, LAN-first control, and real-time state updates via AWS IoT.
+
+This is a Python port of [govee2mqtt](https://github.com/wez/govee2mqtt) by Wez Furlong, originally written in Rust. The upstream Rust project is actively maintained and remains the canonical implementation — if you're comfortable with Rust, use it. This port was built in early 2026 with [Claude Code](https://claude.com/claude-code) to make the project easier to maintain in Python.
+
+## Features
+
+- **Platform API** — Discovers all devices on your Govee account, polls state every 30s, controls via REST
+- **LAN API** — UDP multicast discovery and control for supported devices (faster, no cloud dependency)
+- **IoT Push State** — Real-time state updates via Govee's AWS IoT MQTT endpoint (optional, replaces polling)
+- **LAN-first control cascade** — Commands go to LAN first, fall back to Platform API automatically
+- **Web UI** — Dark-mode Tailwind dashboard on port 8056 for browser-based device control
+- **Full HA entity support** — Lights, switches, sensors, buttons, selects, numbers, humidifiers, temperature controls
+
+## How It Works
+
+```
+Govee Cloud  ◄──── Platform API (REST, polling) ────►  govee2mqtt  ◄──── MQTT ────►  Home Assistant
+                   IoT API (AWS IoT MQTT, push)              │
+Govee Devices ◄── LAN API (UDP multicast) ──────────────────┘
+```
+
+1. **Discovery** — On startup, the service queries the Govee Platform API for all devices on your account. LAN-capable devices are also discovered via UDP multicast.
+2. **HA Registration** — Each device is registered with Home Assistant via MQTT discovery. Entity types (light, switch, sensor, etc.) are created based on the device's capabilities.
+3. **Control** — Commands from HA are sent to devices via LAN first (fast, local), falling back to the Platform API if LAN isn't available.
+4. **State** — Device state is updated via IoT push (if configured with Govee credentials) or by polling the Platform API every 30 seconds.
+
+## Quick Start
+
+### Docker (recommended)
+
+```bash
+git clone https://github.com/luxardolabs/govee2mqtt-py.git
+cd govee2mqtt-py
+cp .env.example .env
+# Edit .env with your Govee API key and MQTT broker settings
+docker compose up -d
+```
+
+The container runs with `network_mode: host` so LAN discovery can reach devices on your local network.
+
+### Manual (venv)
+
+```bash
+git clone https://github.com/luxardolabs/govee2mqtt-py.git
+cd govee2mqtt-py
+python3 -m venv .venv
+.venv/bin/pip install -e .
+cp .env.example .env
+# Edit .env with your settings
+.venv/bin/python -m govee2mqtt
+```
+
+## Configuration
+
+All settings are configured via environment variables or a `.env` file. Docker secrets are supported via the `_FILE` suffix on any variable (e.g. `GOVEE_API_KEY_FILE=/run/secrets/govee_api_key`).
+
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `GOVEE_API_KEY` | Yes | — | Govee Platform API key ([get one here](https://developer.govee.com/)) |
+| `GOVEE_MQTT_HOST` | Yes | — | MQTT broker hostname |
+| `GOVEE_MQTT_PORT` | No | `1883` | MQTT broker port |
+| `GOVEE_MQTT_USER` | No | — | MQTT username |
+| `GOVEE_MQTT_PASSWORD` | No | — | MQTT password |
+| `GOVEE_HASS_DISCO_PREFIX` | No | `homeassistant` | HA MQTT discovery prefix |
+| `GOVEE_CACHE_DIR` | No | `/data` | Directory for SQLite cache and IoT certs |
+| `GOVEE_LAN_ENABLED` | No | `true` | Enable LAN discovery and control |
+| `GOVEE_LAN_BROADCAST_ALL` | No | `false` | Broadcast to all interface addresses (multi-subnet setups) |
+| `GOVEE_LAN_BROADCAST_GLOBAL` | No | `true` | Send to 255.255.255.255 global broadcast |
+| `GOVEE_LAN_DISCO_TIMEOUT` | No | `10` | Seconds to wait for LAN discovery at startup |
+| `GOVEE_HTTP_PORT` | No | `8056` | Web UI port |
+| `GOVEE_TEMPERATURE_SCALE` | No | `C` | Temperature unit for HA entities: `C` or `F` |
+| `GOVEE_EMAIL` | No | — | Govee account email (enables IoT real-time push state) |
+| `GOVEE_PASSWORD` | No | — | Govee account password (enables IoT real-time push state) |
+
+## Entity Types
+
+Entities are created automatically based on each device's reported capabilities:
+
+| Entity | When Created | Description |
+|--------|-------------|-------------|
+| **Light** | Devices with colorRgb, colorTemperatureK, or brightness capabilities | On/off, brightness, RGB color, color temperature, scenes |
+| **Switch** | Devices with Toggle/OnOff capabilities (excluding powerSwitch) | Nightlight, gradient toggle, and other boolean controls |
+| **Sensor** | Devices with Property capabilities | Temperature, humidity, and other read-only values |
+| **Number** | Devices with work mode parameters or range-based controls | Sliders for fan speed, timer, temperature target, etc. |
+| **Humidifier** | Humidifier/dehumidifier device types | Power, target humidity, mode selection |
+| **Select** | Non-light devices with scenes | Scene/mode selector dropdown |
+| **Button** | All devices | "Request Platform API State" diagnostic trigger |
+
+## Web UI
+
+The built-in web dashboard is available at `http://<host>:8056`. It provides:
+
+- Device list with power state, brightness, and color
+- Toggle power, set brightness, change color/temperature
+- Scene activation
+- Auto-refreshes every 5 seconds
+
+## LAN Scanning
+
+A standalone LAN scanner is included for discovering Govee devices on your network (no pip install needed):
+
+```bash
+python3 lan_scan.py 10  # scan for 10 seconds
+```
+
+## Development
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+
+# Run tests
+.venv/bin/pytest tests/ -v
+
+# Lint
+.venv/bin/pip install ruff
+.venv/bin/ruff check src/ tests/
+```
+
+## Project Structure
+
+```
+src/govee2mqtt/
+├── __main__.py              # Entry point: startup, polling, MQTT loop
+├── config.py                # Env vars with _FILE Docker secret support
+├── cache.py                 # SQLite async cache
+├── platform_api/            # Govee Platform API v1 (REST)
+│   ├── models.py            # Pydantic v2 models
+│   └── client.py            # httpx REST client
+├── lan_api/                 # LAN API (UDP multicast)
+│   ├── models.py            # LAN protocol messages
+│   └── client.py            # UDP scan + control
+├── iot_api/                 # AWS IoT API (real-time push)
+│   ├── models.py            # Cognito/IoT models
+│   └── client.py            # Cognito auth, cert provisioning, MQTT
+├── undoc_api/               # Undocumented Govee API (device topics)
+│   ├── models.py            # Device list models
+│   └── client.py            # HTTP client
+├── device/                  # Device model and state
+│   ├── device.py            # Device class, state merging
+│   ├── state.py             # DeviceColor, DeviceState
+│   └── quirks.py            # Per-SKU quirks (color temp ranges, etc.)
+├── service/                 # Core service layer
+│   ├── state_manager.py     # Device registry, control methods
+│   └── coordinator.py       # Per-device semaphore, post-control poll
+├── hass/                    # Home Assistant integration
+│   ├── mqtt_client.py       # aiomqtt wrapper with reconnect
+│   ├── discovery.py         # HA device/origin config builders
+│   ├── router.py            # MQTT command dispatch
+│   ├── light.py             # Light entity
+│   ├── switch.py            # Switch entity
+│   ├── sensor.py            # Sensor entity
+│   ├── button.py            # Button entity
+│   ├── select.py            # Select entity
+│   ├── number.py            # Number entity
+│   ├── humidifier.py        # Humidifier entity
+│   ├── temperature.py       # Temperature number entity
+│   └── work_mode.py         # Work mode parser
+└── web/                     # Web UI
+    └── server.py            # aiohttp REST API + static serving
+```
+
+## License
+
+MIT License. See [LICENSE.md](LICENSE.md).
+
+This project is a Python port of [govee2mqtt](https://github.com/wez/govee2mqtt) by Wez Furlong (still actively maintained upstream); his copyright notice is preserved per MIT.

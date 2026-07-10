@@ -1,0 +1,15 @@
+services:
+  govee2mqtt-py:
+    build: .
+    container_name: govee2mqtt-py
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    volumes:
+      - govee2mqtt_py_data:/data
+    environment:
+      - GOVEE_CACHE_DIR=/data
+
+volumes:
+  govee2mqtt_py_data:
