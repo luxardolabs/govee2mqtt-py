@@ -6,6 +6,7 @@ import pytest
 
 from app.platform_api import client as client_mod
 from app.platform_api.client import GoveeApiClient
+from app.platform_api.models import DeviceCapabilityKind
 
 
 def _device(device_id: str) -> MagicMock:
@@ -74,7 +75,7 @@ async def test_listing_keeps_the_leading_no_scene_option(
     opt = MagicMock()
     opt.name = "Sunrise"
     cap = MagicMock()
-    cap.kind = client_mod.DeviceCapabilityKind.DYNAMIC_SCENE
+    cap.kind = DeviceCapabilityKind.DYNAMIC_SCENE
     cap.parameters.options = [opt]
     api = _client(
         monkeypatch, AsyncMock(return_value=[cap]), AsyncMock(return_value=[])
