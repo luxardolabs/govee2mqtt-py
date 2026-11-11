@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import socket
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -15,6 +19,10 @@ from app.service.state_manager import StateManager
 # Typed application keys (aiohttp >=3.9): a str key raises NotAppKeyWarning and loses the value type.
 STATE_MANAGER_KEY = web.AppKey("state_manager", StateManager)
 ROUTER_KEY = web.AppKey("router", HassRouter)
+
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 logger = logging.getLogger(__name__)
 
@@ -66,13 +74,66 @@ def parse_color_hex(hex_str: str) -> tuple[int, int, int]:
     return r, g, b
 
 
+def default_allowed_hosts(extra: frozenset[str] = frozenset()) -> frozenset[str]:
+    """Host names the UI answers to besides IP literals: localhost, this machine's name, extras."""
+    name = socket.gethostname().lower()
+    return frozenset({"localhost", name, f"{name}.local"} | {h.lower() for h in extra})
+
+
+def _host_allowed(host: str | None, allowed_hosts: frozenset[str]) -> bool:
+    """An IP literal, or a name the operator allowed. A DNS-rebinding page arrives under its own name."""
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return host.lower().rstrip(".") in allowed_hosts
+    return True
+
+
+def _request_guard(
+    allowed_hosts: frozenset[str],
+) -> Callable[..., Awaitable[web.StreamResponse]]:
+    """Refuse DNS-rebinding (foreign Host) and cross-site requests that change device state.
+
+    A mutating call must be a POST with a JSON body: a cross-site page cannot send
+    `Content-Type: application/json` without a CORS preflight, which this server never grants,
+    so an <img>, link or <form> on another site can no longer drive the devices.
+    """
+
+    @web.middleware
+    async def guard(request: web.Request, handler: Handler) -> web.StreamResponse:
+        if not _host_allowed(request.url.host, allowed_hosts):
+            logger.warning("Refused request for unexpected Host %r", request.host)
+            raise web.HTTPForbidden(text="unexpected Host header")
+        if request.method not in _SAFE_METHODS:
+            if request.content_type != "application/json":
+                raise web.HTTPUnsupportedMediaType(
+                    text="state-changing requests must be application/json"
+                )
+            origin = request.headers.get("Origin")
+            if (
+                origin is not None
+                and urlsplit(origin).netloc.lower() != request.host.lower()
+            ):
+                logger.warning(
+                    "Refused cross-origin %s from %r", request.method, origin
+                )
+                raise web.HTTPForbidden(text="cross-origin request refused")
+        return await handler(request)
+
+    return guard
+
+
 def _build_app(
     state_manager: StateManager,
     router: HassRouter,
     assets_path: Path,
+    allowed_hosts: frozenset[str] | None = None,
 ) -> web.Application:
     """Build the aiohttp application with all routes."""
-    app = web.Application()
+    hosts = default_allowed_hosts() if allowed_hosts is None else allowed_hosts
+    app = web.Application(middlewares=[_request_guard(hosts)])
 
     # Store references for handlers
     app[STATE_MANAGER_KEY] = state_manager
@@ -82,11 +143,11 @@ def _build_app(
     app.router.add_get("/", handle_root)
     app.router.add_get("/api/devices", handle_devices)
     app.router.add_get("/api/device/{id}/scenes", handle_device_scenes)
-    app.router.add_get("/api/device/{id}/power/{action}", handle_power)
-    app.router.add_get("/api/device/{id}/brightness/{level}", handle_brightness)
-    app.router.add_get("/api/device/{id}/colortemp/{kelvin}", handle_colortemp)
-    app.router.add_get("/api/device/{id}/color/{hex}", handle_color)
-    app.router.add_get("/api/device/{id}/scene/{scene}", handle_scene)
+    app.router.add_post("/api/device/{id}/power/{action}", handle_power)
+    app.router.add_post("/api/device/{id}/brightness/{level}", handle_brightness)
+    app.router.add_post("/api/device/{id}/colortemp/{kelvin}", handle_colortemp)
+    app.router.add_post("/api/device/{id}/color/{hex}", handle_color)
+    app.router.add_post("/api/device/{id}/scene/{scene}", handle_scene)
 
     # Static files (assets/)
     if assets_path.is_dir():
@@ -211,9 +272,12 @@ async def start_web_server(
     router: HassRouter,
     port: int,
     assets_path: Path,
+    allowed_hosts: frozenset[str] = frozenset(),
 ) -> web.AppRunner:
     """Start the web server. Returns the runner for cleanup."""
-    app = _build_app(state_manager, router, assets_path)
+    app = _build_app(
+        state_manager, router, assets_path, default_allowed_hosts(allowed_hosts)
+    )
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)

@@ -61,6 +61,12 @@ class Config:
 
         # Web UI settings
         self.http_port: int = int(_get_config("GOVEE_HTTP_PORT", "8056") or "8056")
+        # Extra host names the web UI answers to (IP literals, localhost and this machine's name
+        # always work); comma-separated, e.g. "govee.lan,homeassistant.local".
+        raw_hosts = _get_config("GOVEE_HTTP_ALLOWED_HOSTS", "") or ""
+        self.http_allowed_hosts: frozenset[str] = frozenset(
+            h.strip().lower() for h in raw_hosts.split(",") if h.strip()
+        )
 
         # Temperature scale preference ("C" or "F", default: "C")
         raw_scale = (_get_config("GOVEE_TEMPERATURE_SCALE", "C") or "C").strip()

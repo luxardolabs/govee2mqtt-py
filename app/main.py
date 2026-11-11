@@ -287,7 +287,7 @@ async def run() -> None:
     # Start web UI — check working dir first (Docker), then relative to source
     assets_path = await asyncio.to_thread(_resolve_assets_path)
     web_runner = await start_web_server(
-        state_manager, router, config.http_port, assets_path
+        state_manager, router, config.http_port, assets_path, config.http_allowed_hosts
     )
 
     # Wait for startup to settle, then register

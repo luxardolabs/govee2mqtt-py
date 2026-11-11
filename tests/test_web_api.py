@@ -22,6 +22,8 @@ from app.platform_api.models import (
 from app.web.server import (
     STATE_MANAGER_KEY,
     _build_app,
+    _host_allowed,
+    default_allowed_hosts,
     device_to_json,
     parse_color_hex,
 )
@@ -170,7 +172,9 @@ class TestDeviceSorting:
 # ------------------------------------------------------------------
 
 
-def _make_test_app(assets_path: Path) -> web.Application:
+def _make_test_app(
+    assets_path: Path, allowed_hosts: frozenset[str] = frozenset()
+) -> web.Application:
     """Build a test aiohttp app with mock state manager and router."""
     sm = MagicMock()
     sm.all_devices.return_value = [
@@ -185,7 +189,7 @@ def _make_test_app(assets_path: Path) -> web.Application:
     router.notify_device_state = AsyncMock()
 
     # An empty per-test assets dir (no static files needed for API tests)
-    return _build_app(sm, router, assets_path)
+    return _build_app(sm, router, assets_path, default_allowed_hosts(allowed_hosts))
 
 
 @pytest.fixture
@@ -218,7 +222,9 @@ class TestWebRoutes:
         self, aiohttp_client: AiohttpClient, app: web.Application
     ) -> None:
         client = await aiohttp_client(app)
-        resp = await client.get("/api/device/AA:BB:CC:DD:EE:FF:00:11/power/on")
+        resp = await client.post(
+            "/api/device/AA:BB:CC:DD:EE:FF:00:11/power/on", json={}
+        )
         assert resp.status == 200
         sm = app[STATE_MANAGER_KEY]
         sm.device_power_on.assert_called_once()
@@ -228,7 +234,9 @@ class TestWebRoutes:
         self, aiohttp_client: AiohttpClient, app: web.Application
     ) -> None:
         client = await aiohttp_client(app)
-        resp = await client.get("/api/device/AA:BB:CC:DD:EE:FF:00:11/power/off")
+        resp = await client.post(
+            "/api/device/AA:BB:CC:DD:EE:FF:00:11/power/off", json={}
+        )
         assert resp.status == 200
         sm = app[STATE_MANAGER_KEY]
         sm.device_power_on.assert_called_once()
@@ -238,7 +246,9 @@ class TestWebRoutes:
         self, aiohttp_client: AiohttpClient, app: web.Application
     ) -> None:
         client = await aiohttp_client(app)
-        resp = await client.get("/api/device/AA:BB:CC:DD:EE:FF:00:11/power/toggle")
+        resp = await client.post(
+            "/api/device/AA:BB:CC:DD:EE:FF:00:11/power/toggle", json={}
+        )
         assert resp.status == 400
 
     async def test_device_not_found(
@@ -247,5 +257,83 @@ class TestWebRoutes:
         app = _make_test_app(tmp_path)
         app[STATE_MANAGER_KEY].resolve_device.return_value = None
         client = await aiohttp_client(app)
-        resp = await client.get("/api/device/NONEXISTENT/power/on")
+        resp = await client.post("/api/device/NONEXISTENT/power/on", json={})
         assert resp.status == 404
+
+
+class TestWebSecurity:
+    """The UI is on the LAN with no login: other sites must not be able to drive the devices."""
+
+    POWER_ON = "/api/device/AA:BB:CC:DD:EE:FF:00:11/power/on"
+
+    async def test_get_no_longer_changes_state(
+        self, aiohttp_client: AiohttpClient, app: web.Application
+    ) -> None:
+        client = await aiohttp_client(app)
+        # what an <img src=...> on any page would send
+        resp = await client.get(self.POWER_ON)
+        # no GET route remains: the static catch-all answers 404 (405 if it were not mounted)
+        assert resp.status in {404, 405}
+        app[STATE_MANAGER_KEY].device_power_on.assert_not_called()
+
+    async def test_form_post_is_refused(
+        self, aiohttp_client: AiohttpClient, app: web.Application
+    ) -> None:
+        client = await aiohttp_client(app)
+        # a cross-site <form method=post> sends a simple content type, no preflight
+        resp = await client.post(self.POWER_ON, data={"x": "1"})
+        assert resp.status == 415
+        app[STATE_MANAGER_KEY].device_power_on.assert_not_called()
+
+    async def test_foreign_origin_is_refused(
+        self, aiohttp_client: AiohttpClient, app: web.Application
+    ) -> None:
+        client = await aiohttp_client(app)
+        resp = await client.post(
+            self.POWER_ON, json={}, headers={"Origin": "https://evil.example"}
+        )
+        assert resp.status == 403
+        app[STATE_MANAGER_KEY].device_power_on.assert_not_called()
+
+    async def test_same_origin_post_is_allowed(
+        self, aiohttp_client: AiohttpClient, app: web.Application
+    ) -> None:
+        client = await aiohttp_client(app)
+        origin = f"http://{client.host}:{client.port}"
+        resp = await client.post(self.POWER_ON, json={}, headers={"Origin": origin})
+        assert resp.status == 200
+        app[STATE_MANAGER_KEY].device_power_on.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "path", ["/api/devices", "/api/device/AA:BB:CC:DD:EE:FF:00:11/power/on"]
+    )
+    async def test_rebinding_host_is_refused(
+        self, aiohttp_client: AiohttpClient, app: web.Application, path: str
+    ) -> None:
+        client = await aiohttp_client(app)
+        # a DNS-rebinding page reaches this server under the attacker's own name
+        resp = await client.request(
+            "POST" if "power" in path else "GET",
+            path,
+            json={},
+            headers={"Host": "rebind.evil.example"},
+        )
+        assert resp.status == 403
+
+    async def test_configured_hostname_is_allowed(
+        self, aiohttp_client: AiohttpClient, tmp_path: Path
+    ) -> None:
+        app = _make_test_app(tmp_path, allowed_hosts=frozenset({"govee.lan"}))
+        client = await aiohttp_client(app)
+        resp = await client.get("/api/devices", headers={"Host": "govee.lan:8056"})
+        assert resp.status == 200
+
+
+def test_host_allowed_rules() -> None:
+    allowed = frozenset({"govee.lan"})
+    assert _host_allowed("192.168.1.20", allowed)
+    assert _host_allowed("::1", allowed)
+    assert _host_allowed("GOVEE.LAN", allowed)
+    assert not _host_allowed("evil.example", allowed)
+    assert not _host_allowed(None, allowed)
+    assert {"localhost"} <= default_allowed_hosts()

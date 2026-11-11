@@ -131,9 +131,14 @@
     }
 
     // --- API ---
-    async function apiCall(url) {
+    // Reads are GET; anything that changes a device is a JSON POST (the server refuses
+    // cross-site and non-JSON state changes).
+    async function apiCall(url, method = 'GET') {
       try {
-        const resp = await fetch(url);
+        const init = method === 'GET' ? {} : {
+          method, headers: { 'Content-Type': 'application/json' }, body: '{}',
+        };
+        const resp = await fetch(url, init);
         if (!resp.ok) { console.error('API error:', resp.status); return null; }
         return await resp.json();
       } catch (err) { console.error('Fetch error:', err); return null; }
@@ -150,7 +155,7 @@
     function togglePower(deviceId, currentlyOn) {
       const action = currentlyOn ? 'off' : 'on';
       optimisticUpdate(deviceId, { on: !currentlyOn });
-      apiCall('/api/device/' + encodedId(deviceId) + '/power/' + action);
+      apiCall('/api/device/' + encodedId(deviceId) + '/power/' + action, 'POST');
     }
 
     function setColor(deviceId, hexColor) {
@@ -159,18 +164,18 @@
       const g = parseInt(hex.substring(2, 4), 16);
       const b = parseInt(hex.substring(4, 6), 16);
       optimisticUpdate(deviceId, { color: { r, g, b } });
-      apiCall('/api/device/' + encodedId(deviceId) + '/color/' + hex);
+      apiCall('/api/device/' + encodedId(deviceId) + '/color/' + hex, 'POST');
     }
 
     function setBrightness(deviceId, level) {
       optimisticUpdate(deviceId, { brightness: parseInt(level) });
-      apiCall('/api/device/' + encodedId(deviceId) + '/brightness/' + level);
+      apiCall('/api/device/' + encodedId(deviceId) + '/brightness/' + level, 'POST');
     }
 
     function setScene(deviceId, sceneName) {
       if (!sceneName) return;
       optimisticUpdate(deviceId, { scene: sceneName });
-      apiCall('/api/device/' + encodedId(deviceId) + '/scene/' + encodeURIComponent(sceneName));
+      apiCall('/api/device/' + encodedId(deviceId) + '/scene/' + encodeURIComponent(sceneName), 'POST');
     }
 
     // --- Scenes ---
