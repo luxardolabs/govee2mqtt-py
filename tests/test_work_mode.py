@@ -178,7 +178,8 @@ class TestContiguousDetection:
     def test_non_contiguous_gap(self):
         """Values with a gap should not be contiguous."""
         mode = WorkMode(
-            name="Test", value=1,
+            name="Test",
+            value=1,
             values=[
                 WorkModeValue(value=1),
                 WorkModeValue(value=2),
@@ -190,7 +191,8 @@ class TestContiguousDetection:
     def test_named_values_not_contiguous(self):
         """Named values are presets, not sliders."""
         mode = WorkMode(
-            name="Test", value=1,
+            name="Test",
+            value=1,
             values=[
                 WorkModeValue(value=1, name="Low"),
                 WorkModeValue(value=2, name="Medium"),

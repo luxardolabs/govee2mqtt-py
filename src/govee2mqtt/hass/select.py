@@ -10,7 +10,8 @@ from govee2mqtt.hass.light import AVAILABILITY_TOPIC
 
 
 def build_scene_select_config(
-    device: Device, scenes: list[str],
+    device: Device,
+    scenes: list[str],
 ) -> dict[str, Any]:
     """Build HA MQTT discovery config for a scene select entity.
 
@@ -39,7 +40,8 @@ def build_scene_select_config(
 
 
 def build_work_mode_select_config(
-    device: Device, mode_names: list[str],
+    device: Device,
+    mode_names: list[str],
 ) -> dict[str, Any]:
     """Build HA MQTT discovery config for a work mode select entity.
 

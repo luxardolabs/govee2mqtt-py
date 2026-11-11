@@ -22,9 +22,9 @@ Govee Devices ◄── LAN API (UDP multicast) ──────────�
 ```
 
 1. **Discovery** — On startup, the service queries the Govee Platform API for all devices on your account. LAN-capable devices are also discovered via UDP multicast.
-2. **HA Registration** — Each device is registered with Home Assistant via MQTT discovery. Entity types (light, switch, sensor, etc.) are created based on the device's capabilities.
-3. **Control** — Commands from HA are sent to devices via LAN first (fast, local), falling back to the Platform API if LAN isn't available.
-4. **State** — Device state is updated via IoT push (if configured with Govee credentials) or by polling the Platform API every 30 seconds.
+1. **HA Registration** — Each device is registered with Home Assistant via MQTT discovery. Entity types (light, switch, sensor, etc.) are created based on the device's capabilities.
+1. **Control** — Commands from HA are sent to devices via LAN first (fast, local), falling back to the Platform API if LAN isn't available.
+1. **State** — Device state is updated via IoT push (if configured with Govee credentials) or by polling the Platform API every 30 seconds.
 
 ## Quick Start
 
@@ -56,37 +56,37 @@ cp .env.example .env
 
 All settings are configured via environment variables or a `.env` file. Docker secrets are supported via the `_FILE` suffix on any variable (e.g. `GOVEE_API_KEY_FILE=/run/secrets/govee_api_key`).
 
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `GOVEE_API_KEY` | Yes | — | Govee Platform API key ([get one here](https://developer.govee.com/)) |
-| `GOVEE_MQTT_HOST` | Yes | — | MQTT broker hostname |
-| `GOVEE_MQTT_PORT` | No | `1883` | MQTT broker port |
-| `GOVEE_MQTT_USER` | No | — | MQTT username |
-| `GOVEE_MQTT_PASSWORD` | No | — | MQTT password |
-| `GOVEE_HASS_DISCO_PREFIX` | No | `homeassistant` | HA MQTT discovery prefix |
-| `GOVEE_CACHE_DIR` | No | `/data` | Directory for SQLite cache and IoT certs |
-| `GOVEE_LAN_ENABLED` | No | `true` | Enable LAN discovery and control |
-| `GOVEE_LAN_BROADCAST_ALL` | No | `false` | Broadcast to all interface addresses (multi-subnet setups) |
-| `GOVEE_LAN_BROADCAST_GLOBAL` | No | `true` | Send to 255.255.255.255 global broadcast |
-| `GOVEE_LAN_DISCO_TIMEOUT` | No | `10` | Seconds to wait for LAN discovery at startup |
-| `GOVEE_HTTP_PORT` | No | `8056` | Web UI port |
-| `GOVEE_TEMPERATURE_SCALE` | No | `C` | Temperature unit for HA entities: `C` or `F` |
-| `GOVEE_EMAIL` | No | — | Govee account email (enables IoT real-time push state) |
-| `GOVEE_PASSWORD` | No | — | Govee account password (enables IoT real-time push state) |
+| Variable                     | Required | Default         | Description                                                           |
+| ---------------------------- | -------- | --------------- | --------------------------------------------------------------------- |
+| `GOVEE_API_KEY`              | Yes      | —               | Govee Platform API key ([get one here](https://developer.govee.com/)) |
+| `GOVEE_MQTT_HOST`            | Yes      | —               | MQTT broker hostname                                                  |
+| `GOVEE_MQTT_PORT`            | No       | `1883`          | MQTT broker port                                                      |
+| `GOVEE_MQTT_USER`            | No       | —               | MQTT username                                                         |
+| `GOVEE_MQTT_PASSWORD`        | No       | —               | MQTT password                                                         |
+| `GOVEE_HASS_DISCO_PREFIX`    | No       | `homeassistant` | HA MQTT discovery prefix                                              |
+| `GOVEE_CACHE_DIR`            | No       | `/data`         | Directory for SQLite cache and IoT certs                              |
+| `GOVEE_LAN_ENABLED`          | No       | `true`          | Enable LAN discovery and control                                      |
+| `GOVEE_LAN_BROADCAST_ALL`    | No       | `false`         | Broadcast to all interface addresses (multi-subnet setups)            |
+| `GOVEE_LAN_BROADCAST_GLOBAL` | No       | `true`          | Send to 255.255.255.255 global broadcast                              |
+| `GOVEE_LAN_DISCO_TIMEOUT`    | No       | `10`            | Seconds to wait for LAN discovery at startup                          |
+| `GOVEE_HTTP_PORT`            | No       | `8056`          | Web UI port                                                           |
+| `GOVEE_TEMPERATURE_SCALE`    | No       | `C`             | Temperature unit for HA entities: `C` or `F`                          |
+| `GOVEE_EMAIL`                | No       | —               | Govee account email (enables IoT real-time push state)                |
+| `GOVEE_PASSWORD`             | No       | —               | Govee account password (enables IoT real-time push state)             |
 
 ## Entity Types
 
 Entities are created automatically based on each device's reported capabilities:
 
-| Entity | When Created | Description |
-|--------|-------------|-------------|
-| **Light** | Devices with colorRgb, colorTemperatureK, or brightness capabilities | On/off, brightness, RGB color, color temperature, scenes |
-| **Switch** | Devices with Toggle/OnOff capabilities (excluding powerSwitch) | Nightlight, gradient toggle, and other boolean controls |
-| **Sensor** | Devices with Property capabilities | Temperature, humidity, and other read-only values |
-| **Number** | Devices with work mode parameters or range-based controls | Sliders for fan speed, timer, temperature target, etc. |
-| **Humidifier** | Humidifier/dehumidifier device types | Power, target humidity, mode selection |
-| **Select** | Non-light devices with scenes | Scene/mode selector dropdown |
-| **Button** | All devices | "Request Platform API State" diagnostic trigger |
+| Entity         | When Created                                                         | Description                                              |
+| -------------- | -------------------------------------------------------------------- | -------------------------------------------------------- |
+| **Light**      | Devices with colorRgb, colorTemperatureK, or brightness capabilities | On/off, brightness, RGB color, color temperature, scenes |
+| **Switch**     | Devices with Toggle/OnOff capabilities (excluding powerSwitch)       | Nightlight, gradient toggle, and other boolean controls  |
+| **Sensor**     | Devices with Property capabilities                                   | Temperature, humidity, and other read-only values        |
+| **Number**     | Devices with work mode parameters or range-based controls            | Sliders for fan speed, timer, temperature target, etc.   |
+| **Humidifier** | Humidifier/dehumidifier device types                                 | Power, target humidity, mode selection                   |
+| **Select**     | Non-light devices with scenes                                        | Scene/mode selector dropdown                             |
+| **Button**     | All devices                                                          | "Request Platform API State" diagnostic trigger          |
 
 ## Web UI
 

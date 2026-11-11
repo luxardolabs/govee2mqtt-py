@@ -10,13 +10,13 @@ Sends scan packets via:
 Repeats scans every 2s to catch slow responders.
 """
 
-import json
+import array
 import fcntl
+import json
 import socket
 import struct
 import sys
 import time
-import array
 
 MULTICAST_GROUP = "239.255.255.250"
 SCAN_PORT = 4001
@@ -24,21 +24,11 @@ LISTEN_PORT = 4002
 CMD_PORT = 4003
 DEFAULT_TIMEOUT = 10
 
-SCAN_MESSAGE = json.dumps({
-    "msg": {
-        "cmd": "scan",
-        "data": {
-            "account_topic": "reserve"
-        }
-    }
-}).encode()
+SCAN_MESSAGE = json.dumps(
+    {"msg": {"cmd": "scan", "data": {"account_topic": "reserve"}}}
+).encode()
 
-STATUS_MESSAGE = json.dumps({
-    "msg": {
-        "cmd": "devStatus",
-        "data": {}
-    }
-}).encode()
+STATUS_MESSAGE = json.dumps({"msg": {"cmd": "devStatus", "data": {}}}).encode()
 
 
 def get_broadcast_addresses() -> list[str]:
@@ -49,21 +39,23 @@ def get_broadcast_addresses() -> list[str]:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # Get list of interfaces
         max_interfaces = 32
-        buf = array.array('B', b'\0' * max_interfaces * 40)
-        ifconf = struct.pack('iL', buf.buffer_info()[1] * buf.itemsize, buf.buffer_info()[0])
+        buf = array.array("B", b"\0" * max_interfaces * 40)
+        ifconf = struct.pack(
+            "iL", buf.buffer_info()[1] * buf.itemsize, buf.buffer_info()[0]
+        )
         result = fcntl.ioctl(sock.fileno(), 0x8912, ifconf)  # SIOCGIFCONF
-        size = struct.unpack('iL', result)[0]
+        size = struct.unpack("iL", result)[0]
 
         for i in range(0, size, 40):
-            iface_name = buf[i:i+16].tobytes().split(b'\0', 1)[0].decode()
-            if iface_name == 'lo':
+            iface_name = buf[i : i + 16].tobytes().split(b"\0", 1)[0].decode()
+            if iface_name == "lo":
                 continue
             # Get broadcast address via SIOCGIFBRDADDR
             try:
-                ifreq = struct.pack('256s', iface_name.encode())
+                ifreq = struct.pack("256s", iface_name.encode())
                 brdaddr = fcntl.ioctl(sock.fileno(), 0x8919, ifreq)  # SIOCGIFBRDADDR
                 bcast_ip = socket.inet_ntoa(brdaddr[20:24])
-                if bcast_ip != '0.0.0.0':
+                if bcast_ip != "0.0.0.0":
                     addrs.append(bcast_ip)
             except OSError:
                 pass
@@ -113,7 +105,9 @@ def main() -> None:
     listener.bind(("0.0.0.0", LISTEN_PORT))
 
     # Join multicast group
-    mreq = struct.pack("4s4s", socket.inet_aton(MULTICAST_GROUP), socket.inet_aton("0.0.0.0"))
+    mreq = struct.pack(
+        "4s4s", socket.inet_aton(MULTICAST_GROUP), socket.inet_aton("0.0.0.0")
+    )
     listener.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
     listener.settimeout(0.5)
 
@@ -141,7 +135,7 @@ def main() -> None:
 
         try:
             data, addr = listener.recvfrom(4096)
-        except socket.timeout:
+        except TimeoutError:
             continue
 
         try:
@@ -173,7 +167,7 @@ def main() -> None:
         print("  4. Try: python3 lan_scan.py 15")
         return
 
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"Found {len(devices)} device(s). Querying status...\n")
 
     for device_id, info in devices.items():
@@ -193,7 +187,7 @@ def main() -> None:
         while time.monotonic() < status_deadline:
             try:
                 data, addr = listener.recvfrom(4096)
-            except socket.timeout:
+            except TimeoutError:
                 continue
 
             try:
@@ -212,12 +206,14 @@ def main() -> None:
                     color_info = f"{color}  ColorTemp: {kelvin}K"
                 else:
                     color_info = color
-                print(f"    State: {on_off}  Brightness: {brightness}%  Color: {color_info}")
+                print(
+                    f"    State: {on_off}  Brightness: {brightness}%  Color: {color_info}"
+                )
                 got_status = True
                 break
 
         if not got_status:
-            print(f"    State: (no response)")
+            print("    State: (no response)")
         print()
 
     listener.close()

@@ -83,7 +83,8 @@ def build_humidifier_target_payload(device: Device, min_humidity: int = 0) -> st
 
 
 def build_humidifier_mode_payload(
-    device: Device, mode_names: list[str],
+    device: Device,
+    mode_names: list[str],
 ) -> str:
     """Return the current work mode name."""
     if device.humidifier_work_mode is not None and mode_names:

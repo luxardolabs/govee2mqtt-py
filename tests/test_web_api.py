@@ -1,6 +1,6 @@
 """Tests for the web UI API."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -83,7 +83,8 @@ class TestDeviceToJson:
     def test_state_shape(self):
         device = _make_device()
         # Manually inject a mock state
-        ts = datetime(2026, 3, 27, 5, 0, 0, tzinfo=timezone.utc)
+        ts = datetime(2026, 3, 27, 5, 0, 0, tzinfo=UTC)
+
         def mock_state():
             return DeviceState(
                 on=True,

@@ -31,7 +31,9 @@ def _ms_timestamp() -> str:
     return str(int(time.time() * 1000))
 
 
-def _build_iot_message(cmd: str, data: dict | None = None, cmd_version: int = 0, msg_type: int = 1) -> str:
+def _build_iot_message(
+    cmd: str, data: dict | None = None, cmd_version: int = 0, msg_type: int = 1
+) -> str:
     """Build an IoT MQTT command message."""
     msg: dict = {
         "cmd": cmd,
@@ -170,11 +172,11 @@ class IotClient:
                 try:
                     packet = parse_iot_packet(payload_str)
                     if packet and self._on_state_update:
-                        await self._on_state_update(
-                            packet.sku, packet.device, packet
-                        )
+                        await self._on_state_update(packet.sku, packet.device, packet)
                 except Exception:
-                    logger.warning("Error processing IoT message; message dropped", exc_info=True)
+                    logger.warning(
+                        "Error processing IoT message; message dropped", exc_info=True
+                    )
         except aiomqtt.MqttError as exc:
             if self._running:
                 logger.warning("IoT MQTT disconnected: %s", exc)
@@ -196,7 +198,10 @@ class IotClient:
             try:
                 await self._client.__aexit__(None, None, None)
             except Exception:
-                logger.warning("IoT MQTT disconnect raised; dropping the client anyway", exc_info=True)
+                logger.warning(
+                    "IoT MQTT disconnect raised; dropping the client anyway",
+                    exc_info=True,
+                )
             self._client = None
 
         logger.info("IoT client stopped")
@@ -226,9 +231,7 @@ class IotClient:
         msg = _build_iot_message("brightness", {"val": percent})
         await self._client.publish(device_topic, msg, qos=0)
 
-    async def send_color_rgb(
-        self, device_topic: str, r: int, g: int, b: int
-    ) -> None:
+    async def send_color_rgb(self, device_topic: str, r: int, g: int, b: int) -> None:
         """Send RGB color command."""
         if self._client is None:
             return
@@ -238,9 +241,7 @@ class IotClient:
         )
         await self._client.publish(device_topic, msg, qos=0)
 
-    async def send_color_temperature(
-        self, device_topic: str, kelvin: int
-    ) -> None:
+    async def send_color_temperature(self, device_topic: str, kelvin: int) -> None:
         """Send color temperature command."""
         if self._client is None:
             return

@@ -37,9 +37,8 @@ def parse_temperature_constraints(
 
     # Find temperature field — INTEGER range gives min/max
     for f in cap.parameters.fields:
-        if f.field_name == "temperature":
-            if f.range is not None:
-                return (f.range.min, f.range.max, unit_str)
+        if f.field_name == "temperature" and f.range is not None:
+            return (f.range.min, f.range.max, unit_str)
 
     return None
 

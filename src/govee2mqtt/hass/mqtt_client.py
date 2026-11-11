@@ -30,13 +30,18 @@ class MqttClient:
         self.password = password
         self._client: aiomqtt.Client | None = None
 
-    async def connect(self, max_retries: int = 30, retry_delay: float = 2.0) -> aiomqtt.Client:
+    async def connect(
+        self, max_retries: int = 30, retry_delay: float = 2.0
+    ) -> aiomqtt.Client:
         """Connect to the MQTT broker with retry logic."""
         for attempt in range(1, max_retries + 1):
             try:
                 logger.info(
                     "Connecting to MQTT broker %s:%d (attempt %d/%d)",
-                    self.host, self.port, attempt, max_retries,
+                    self.host,
+                    self.port,
+                    attempt,
+                    max_retries,
                 )
                 client = aiomqtt.Client(
                     hostname=self.host,
@@ -57,7 +62,8 @@ class MqttClient:
             except Exception as exc:
                 logger.error(
                     "Failed to connect to MQTT broker (attempt %d): %s",
-                    attempt, exc,
+                    attempt,
+                    exc,
                 )
                 if attempt < max_retries:
                     await asyncio.sleep(retry_delay)
@@ -75,7 +81,11 @@ class MqttClient:
     async def publish(
         self, topic: str, payload: str | bytes, qos: int = 0, retain: bool = False
     ) -> None:
-        logger.debug("MQTT publish: %s -> %s", topic, payload[:200] if isinstance(payload, str) else payload[:200])
+        logger.debug(
+            "MQTT publish: %s -> %s",
+            topic,
+            payload[:200] if isinstance(payload, str) else payload[:200],
+        )
         await self.client.publish(topic, payload, qos=qos, retain=retain)
 
     async def publish_json(
@@ -92,5 +102,7 @@ class MqttClient:
             try:
                 await self._client.__aexit__(None, None, None)
             except Exception:
-                logger.warning("MQTT disconnect raised; dropping the client anyway", exc_info=True)
+                logger.warning(
+                    "MQTT disconnect raised; dropping the client anyway", exc_info=True
+                )
             self._client = None

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import array
 import asyncio
 import fcntl
-import array
 import logging
 import socket
 import struct
@@ -254,7 +254,9 @@ class LanClient:
             try:
                 await self._on_device_discovered(lan_dev)
             except Exception as exc:
-                logger.error("Error in discovery callback for %s: %s", lan_dev.device, exc)
+                logger.error(
+                    "Error in discovery callback for %s: %s", lan_dev.device, exc
+                )
 
     def _handle_status_response(self, data: dict, sender_ip: str) -> None:
         """Parse devStatus and deliver to any waiter for this IP."""
@@ -315,7 +317,7 @@ class LanClient:
                         queue.get(), timeout=_STATUS_RETRY_INTERVAL
                     )
                     return status
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
             return None
         finally:
@@ -341,13 +343,11 @@ class LanClient:
             while asyncio.get_event_loop().time() < deadline:
                 self._send_to_device(ip, build_status_request())
                 try:
-                    status = await asyncio.wait_for(
-                        queue.get(), timeout=_POLL_INTERVAL
-                    )
+                    status = await asyncio.wait_for(queue.get(), timeout=_POLL_INTERVAL)
                     last_status = status
                     if predicate(status):
                         return status
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     continue
             return last_status
         finally:

@@ -12,7 +12,11 @@ from govee2mqtt import __version__
 from govee2mqtt.config import Config
 from govee2mqtt.hass.mqtt_client import MqttClient
 from govee2mqtt.hass.router import HASS_REGISTER_DELAY, HassRouter
-from govee2mqtt.iot_api.client import IotClient, download_amazon_root_ca, extract_p12_to_pem
+from govee2mqtt.iot_api.client import (
+    IotClient,
+    download_amazon_root_ca,
+    extract_p12_to_pem,
+)
 from govee2mqtt.iot_api.models import IotStatePacket, merge_iot_state
 from govee2mqtt.lan_api.client import LanClient
 from govee2mqtt.lan_api.models import LanDevice
@@ -26,9 +30,7 @@ logger = logging.getLogger("govee2mqtt")
 POLL_INTERVAL = 30  # seconds
 
 
-async def periodic_state_poll(
-    state_manager: StateManager, router: HassRouter
-) -> None:
+async def periodic_state_poll(state_manager: StateManager, router: HassRouter) -> None:
     """Periodically poll device state (LAN-first for LAN devices)."""
     # Initial delay to let startup complete
     await asyncio.sleep(20)
@@ -119,9 +121,7 @@ async def start_lan_client(
     state_manager.lan_client = lan_client
 
     # Wait for initial discovery
-    logger.info(
-        "Waiting %ds for LAN device discovery...", config.lan_disco_timeout
-    )
+    logger.info("Waiting %ds for LAN device discovery...", config.lan_disco_timeout)
     await asyncio.sleep(config.lan_disco_timeout)
     logger.info(
         "LAN discovery complete: %d device(s) found", lan_client.discovered_count
@@ -298,12 +298,8 @@ async def run() -> None:
     await router.register_with_hass()
 
     # Start background tasks
-    poll_task = asyncio.create_task(
-        periodic_state_poll(state_manager, router)
-    )
-    disco_task = asyncio.create_task(
-        periodic_device_discovery(state_manager)
-    )
+    poll_task = asyncio.create_task(periodic_state_poll(state_manager, router))
+    disco_task = asyncio.create_task(periodic_device_discovery(state_manager))
 
     # Run message loop (blocks until disconnected)
     try:

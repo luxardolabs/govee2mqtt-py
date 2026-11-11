@@ -40,9 +40,9 @@ class Config:
         self.mqtt_port: int = int(_get_config("GOVEE_MQTT_PORT", "1883") or "1883")
         self.mqtt_user: str | None = _get_config("GOVEE_MQTT_USER")
         self.mqtt_password: str | None = _get_config("GOVEE_MQTT_PASSWORD")
-        self.hass_disco_prefix: str = _get_config(
-            "GOVEE_HASS_DISCO_PREFIX", "homeassistant"
-        ) or "homeassistant"
+        self.hass_disco_prefix: str = (
+            _get_config("GOVEE_HASS_DISCO_PREFIX", "homeassistant") or "homeassistant"
+        )
         self.cache_dir: str = _get_config("GOVEE_CACHE_DIR", "/data") or "/data"
 
         # LAN API settings
@@ -60,9 +60,7 @@ class Config:
         )
 
         # Web UI settings
-        self.http_port: int = int(
-            _get_config("GOVEE_HTTP_PORT", "8056") or "8056"
-        )
+        self.http_port: int = int(_get_config("GOVEE_HTTP_PORT", "8056") or "8056")
 
         # Temperature scale preference ("C" or "F", default: "C")
         raw_scale = (_get_config("GOVEE_TEMPERATURE_SCALE", "C") or "C").strip()

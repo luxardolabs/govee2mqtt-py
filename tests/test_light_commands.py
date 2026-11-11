@@ -2,7 +2,6 @@
 
 import json
 
-
 from govee2mqtt.hass.discovery import mired_to_kelvin
 
 

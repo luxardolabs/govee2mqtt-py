@@ -2,13 +2,13 @@
 
 from govee2mqtt.device.device import Device
 from govee2mqtt.hass.button import build_request_data_button_config
+from govee2mqtt.hass.select import build_scene_select_config
 from govee2mqtt.hass.sensor import (
     build_property_sensor_config,
     build_property_sensor_state,
     build_status_sensor_config,
     build_status_sensor_state,
 )
-from govee2mqtt.hass.select import build_scene_select_config
 from govee2mqtt.hass.switch import (
     build_switch_discovery_config,
     build_switch_state_payload,
@@ -84,8 +84,14 @@ class TestSwitchDiscoveryConfig:
 
         assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011-gradientToggle"
         assert config["name"] == "Gradient Toggle"
-        assert config["command_topic"] == "gv2mqtt/switch/AABBCCDDEEFF0011/command/gradientToggle"
-        assert config["state_topic"] == "gv2mqtt/switch/AABBCCDDEEFF0011/state/gradientToggle"
+        assert (
+            config["command_topic"]
+            == "gv2mqtt/switch/AABBCCDDEEFF0011/command/gradientToggle"
+        )
+        assert (
+            config["state_topic"]
+            == "gv2mqtt/switch/AABBCCDDEEFF0011/state/gradientToggle"
+        )
         assert config["availability_topic"] == "gv2mqtt/availability"
         assert config["payload_on"] == "ON"
         assert config["payload_off"] == "OFF"
@@ -155,7 +161,10 @@ class TestStatusSensorConfig:
 
         assert config["unique_id"] == "sensor-AABBCCDDEEFF0011-gv2mqtt-status"
         assert config["name"] == "Status"
-        assert config["state_topic"] == "gv2mqtt/sensor/sensor-AABBCCDDEEFF0011-gv2mqtt-status/state"
+        assert (
+            config["state_topic"]
+            == "gv2mqtt/sensor/sensor-AABBCCDDEEFF0011-gv2mqtt-status/state"
+        )
         assert config["entity_category"] == "diagnostic"
         assert config["availability_topic"] == "gv2mqtt/availability"
         assert config["payload_available"] == "online"
@@ -248,7 +257,9 @@ class TestButtonConfig:
 
         assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011-request-platform-data"
         assert config["name"] == "Request Platform API State"
-        assert config["command_topic"] == "gv2mqtt/AABBCCDDEEFF0011/request-platform-data"
+        assert (
+            config["command_topic"] == "gv2mqtt/AABBCCDDEEFF0011/request-platform-data"
+        )
         assert config["entity_category"] == "diagnostic"
         assert config["availability_topic"] == "gv2mqtt/availability"
         assert config["payload_available"] == "online"

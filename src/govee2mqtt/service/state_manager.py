@@ -22,7 +22,9 @@ class StateManager:
     """Central registry of devices and the control interface."""
 
     def __init__(
-        self, api_client: GoveeApiClient, temperature_scale: str = "C",
+        self,
+        api_client: GoveeApiClient,
+        temperature_scale: str = "C",
     ) -> None:
         self._api_client = api_client
         self._devices: dict[str, Device] = {}
@@ -228,7 +230,9 @@ class StateManager:
                 try:
                     assert self._iot_client is not None
                     assert device.undoc_device_topic is not None
-                    await self._iot_client.send_power(device.undoc_device_topic, on, device.sku)
+                    await self._iot_client.send_power(
+                        device.undoc_device_topic, on, device.sku
+                    )
                     logger.info("IoT: set %s power=%s", device, on)
                     return
                 except Exception:
@@ -248,7 +252,9 @@ class StateManager:
                 try:
                     assert device.lan_device is not None
                     assert self._lan_client is not None
-                    await self._lan_client.send_brightness(device.lan_device.ip, percent)
+                    await self._lan_client.send_brightness(
+                        device.lan_device.ip, percent
+                    )
                     logger.info("LAN: set %s brightness=%d", device, percent)
                     return
                 except Exception:
@@ -262,7 +268,9 @@ class StateManager:
                 try:
                     assert self._iot_client is not None
                     assert device.undoc_device_topic is not None
-                    await self._iot_client.send_brightness(device.undoc_device_topic, percent)
+                    await self._iot_client.send_brightness(
+                        device.undoc_device_topic, percent
+                    )
                     logger.info("IoT: set %s brightness=%d", device, percent)
                     return
                 except Exception:
@@ -299,7 +307,9 @@ class StateManager:
                 try:
                     assert self._iot_client is not None
                     assert device.undoc_device_topic is not None
-                    await self._iot_client.send_color_rgb(device.undoc_device_topic, r, g, b)
+                    await self._iot_client.send_color_rgb(
+                        device.undoc_device_topic, r, g, b
+                    )
                     logger.info("IoT: set %s color=rgb(%d,%d,%d)", device, r, g, b)
                     device.set_active_scene(None)
                     return
@@ -314,16 +324,16 @@ class StateManager:
             await self._api_client.set_color_rgb(info, r, g, b)
             device.set_active_scene(None)
 
-    async def device_set_color_temperature(
-        self, device: Device, kelvin: int
-    ) -> None:
+    async def device_set_color_temperature(self, device: Device, kelvin: int) -> None:
         lock = self._get_lock(device.id)
         async with lock:
             if self._can_use_lan(device):
                 try:
                     assert device.lan_device is not None
                     assert self._lan_client is not None
-                    await self._lan_client.send_color_temperature(device.lan_device.ip, kelvin)
+                    await self._lan_client.send_color_temperature(
+                        device.lan_device.ip, kelvin
+                    )
                     logger.info("LAN: set %s color_temp=%dK", device, kelvin)
                     device.set_active_scene(None)
                     return
@@ -338,7 +348,9 @@ class StateManager:
                 try:
                     assert self._iot_client is not None
                     assert device.undoc_device_topic is not None
-                    await self._iot_client.send_color_temperature(device.undoc_device_topic, kelvin)
+                    await self._iot_client.send_color_temperature(
+                        device.undoc_device_topic, kelvin
+                    )
                     logger.info("IoT: set %s color_temp=%dK", device, kelvin)
                     device.set_active_scene(None)
                     return
@@ -353,9 +365,7 @@ class StateManager:
             await self._api_client.set_color_temperature(info, kelvin)
             device.set_active_scene(None)
 
-    async def device_set_toggle(
-        self, device: Device, instance: str, on: bool
-    ) -> None:
+    async def device_set_toggle(self, device: Device, instance: str, on: bool) -> None:
         """Set a Toggle/OnOff capability (for non-powerSwitch instances)."""
         lock = self._get_lock(device.id)
         async with lock:
@@ -451,9 +461,7 @@ class StateManager:
             if device is not None:
                 device.undoc_device_topic = topic
                 matched += 1
-                logger.debug(
-                    "IoT topic for %s: %s", device, topic
-                )
+                logger.debug("IoT topic for %s: %s", device, topic)
 
         logger.info(
             "Matched %d/%d undoc devices to IoT topics",

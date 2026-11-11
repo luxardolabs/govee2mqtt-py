@@ -139,7 +139,8 @@ def get_segment_range(device: Device) -> range | None:
             # Method 2: options array listing segment values
             if f.options:
                 values = sorted(
-                    int(opt.value) for opt in f.options
+                    int(opt.value)
+                    for opt in f.options
                     if isinstance(opt.value, (int, float))
                 )
                 if values:
@@ -202,9 +203,7 @@ def build_segment_light_discovery_config(
     }
 
 
-async def get_effect_list(
-    device: Device, api_client: GoveeApiClient
-) -> list[str]:
+async def get_effect_list(device: Device, api_client: GoveeApiClient) -> list[str]:
     """Fetch the list of scene/effect names for a device."""
     if not device.http_device_info:
         return []

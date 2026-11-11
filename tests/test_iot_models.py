@@ -16,16 +16,18 @@ from govee2mqtt.iot_api.models import (
 
 class TestParseIotPacket:
     def test_sku_device_at_top_level(self):
-        payload = json.dumps({
-            "sku": "H6072",
-            "device": "AA:BB:CC:DD:EE:FF:00:11",
-            "state": {
-                "onOff": 1,
-                "brightness": 80,
-                "color": {"r": 255, "g": 128, "b": 0},
-                "colorTemInKelvin": 4000,
-            },
-        })
+        payload = json.dumps(
+            {
+                "sku": "H6072",
+                "device": "AA:BB:CC:DD:EE:FF:00:11",
+                "state": {
+                    "onOff": 1,
+                    "brightness": 80,
+                    "color": {"r": 255, "g": 128, "b": 0},
+                    "colorTemInKelvin": 4000,
+                },
+            }
+        )
         pkt = parse_iot_packet(payload)
         assert pkt is not None
         assert pkt.sku == "H6072"
@@ -36,13 +38,15 @@ class TestParseIotPacket:
         assert pkt.color_tem_in_kelvin == 4000
 
     def test_sku_device_in_state(self):
-        payload = json.dumps({
-            "state": {
-                "sku": "H6008",
-                "device": "12:34:56:78:90:AB",
-                "onOff": 0,
-            },
-        })
+        payload = json.dumps(
+            {
+                "state": {
+                    "sku": "H6008",
+                    "device": "12:34:56:78:90:AB",
+                    "onOff": 0,
+                },
+            }
+        )
         pkt = parse_iot_packet(payload)
         assert pkt is not None
         assert pkt.sku == "H6008"
@@ -50,13 +54,15 @@ class TestParseIotPacket:
         assert pkt.on_off == 0
 
     def test_partial_state(self):
-        payload = json.dumps({
-            "sku": "H6072",
-            "device": "XX",
-            "state": {
-                "brightness": 50,
-            },
-        })
+        payload = json.dumps(
+            {
+                "sku": "H6072",
+                "device": "XX",
+                "state": {
+                    "brightness": 50,
+                },
+            }
+        )
         pkt = parse_iot_packet(payload)
         assert pkt is not None
         assert pkt.brightness == 50
@@ -72,11 +78,13 @@ class TestParseIotPacket:
         assert parse_iot_packet(payload) is None
 
     def test_empty_state(self):
-        payload = json.dumps({
-            "sku": "H6072",
-            "device": "XX",
-            "state": {},
-        })
+        payload = json.dumps(
+            {
+                "sku": "H6072",
+                "device": "XX",
+                "state": {},
+            }
+        )
         pkt = parse_iot_packet(payload)
         assert pkt is not None
         assert pkt.on_off is None
@@ -101,7 +109,8 @@ class TestMergeIotState:
     def test_brightness_sets_on_true(self):
         """Brightness != 0 should set on=True."""
         pkt = IotStatePacket(
-            sku="H6072", device="XX",
+            sku="H6072",
+            device="XX",
             brightness=50,
         )
         result = merge_iot_state(None, pkt)
@@ -112,7 +121,8 @@ class TestMergeIotState:
         """Brightness == 0 should NOT set on=True."""
         existing = IotDeviceStatus(on=False)
         pkt = IotStatePacket(
-            sku="H6072", device="XX",
+            sku="H6072",
+            device="XX",
             brightness=0,
         )
         result = merge_iot_state(existing, pkt)
@@ -122,7 +132,8 @@ class TestMergeIotState:
     def test_color_sets_on_true(self):
         """Setting color should set on=True."""
         pkt = IotStatePacket(
-            sku="H6072", device="XX",
+            sku="H6072",
+            device="XX",
             color=DeviceColor(r=0, g=255, b=0),
         )
         result = merge_iot_state(None, pkt)
@@ -132,7 +143,8 @@ class TestMergeIotState:
     def test_color_temp_sets_on_true(self):
         """Setting color temp should set on=True."""
         pkt = IotStatePacket(
-            sku="H6072", device="XX",
+            sku="H6072",
+            device="XX",
             color_tem_in_kelvin=4500,
         )
         result = merge_iot_state(None, pkt)
@@ -145,7 +157,8 @@ class TestMergeIotState:
         This is the critical merge order test: onOff is applied LAST.
         """
         pkt = IotStatePacket(
-            sku="H6072", device="XX",
+            sku="H6072",
+            device="XX",
             brightness=100,
             color=DeviceColor(r=255, g=0, b=0),
             color_tem_in_kelvin=4000,
@@ -166,7 +179,8 @@ class TestMergeIotState:
             color_temperature_kelvin=3000,
         )
         pkt = IotStatePacket(
-            sku="H6072", device="XX",
+            sku="H6072",
+            device="XX",
             brightness=90,  # Only brightness changes
         )
         result = merge_iot_state(existing, pkt)
@@ -184,7 +198,8 @@ class TestMergeIotState:
             color=DeviceColor(r=10, g=20, b=30),
         )
         pkt = IotStatePacket(
-            sku="H6072", device="XX",
+            sku="H6072",
+            device="XX",
             brightness=100,
             color=DeviceColor(r=255, g=0, b=0),
         )

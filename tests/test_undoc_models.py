@@ -73,11 +73,13 @@ class TestUndocDeviceEntry:
             "attributesId": 4,
             "device": "47:13:CF:00:00:00:00:25",
             "deviceExt": {
-                "deviceSettings": json.dumps({
-                    "topic": "GD/",
-                    "wifiName": "MySSID",
-                    "sku": "H6072",
-                }),
+                "deviceSettings": json.dumps(
+                    {
+                        "topic": "GD/",
+                        "wifiName": "MySSID",
+                        "sku": "H6072",
+                    }
+                ),
                 "extResources": "{}",
                 "lastDeviceData": '{"online":false}',
             },

@@ -11,7 +11,10 @@ from govee2mqtt.hass.light import AVAILABILITY_TOPIC
 # Map capability instances to HA device_class and unit
 # Temperature unit is overridden by the configured scale at registration time
 SENSOR_DEVICE_CLASSES: dict[str, dict[str, str]] = {
-    "sensorTemperature": {"device_class": "temperature", "unit_of_measurement": "\u00b0C"},
+    "sensorTemperature": {
+        "device_class": "temperature",
+        "unit_of_measurement": "\u00b0C",
+    },
     "sensorHumidity": {"device_class": "humidity", "unit_of_measurement": "%"},
 }
 
@@ -45,7 +48,9 @@ def build_status_sensor_state(device: Device) -> str:
 
 
 def build_property_sensor_config(
-    device: Device, instance: str, temperature_scale: str = "C",
+    device: Device,
+    instance: str,
+    temperature_scale: str = "C",
 ) -> dict[str, Any]:
     """Build HA MQTT discovery config for a property sensor (temp, humidity, etc).
 

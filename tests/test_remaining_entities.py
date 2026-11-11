@@ -79,7 +79,11 @@ class TestNumberDiscoveryConfig:
     def test_basic_config(self):
         device = _make_device()
         config = build_number_discovery_config(
-            device, "Manual: Mist Level", "Manual", 1, (1, 9),
+            device,
+            "Manual: Mist Level",
+            "Manual",
+            1,
+            (1, 9),
         )
         assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011-number-Manual"
         assert config["name"] == "Manual: Mist Level"
@@ -90,21 +94,36 @@ class TestNumberDiscoveryConfig:
     def test_command_topic(self):
         device = _make_device()
         config = build_number_discovery_config(
-            device, "FanSpeed", "FanSpeed", 1, (1, 8),
+            device,
+            "FanSpeed",
+            "FanSpeed",
+            1,
+            (1, 8),
         )
-        assert config["command_topic"] == "gv2mqtt/number/AABBCCDDEEFF0011/command/FanSpeed/1"
+        assert (
+            config["command_topic"]
+            == "gv2mqtt/number/AABBCCDDEEFF0011/command/FanSpeed/1"
+        )
 
     def test_state_topic(self):
         device = _make_device()
         config = build_number_discovery_config(
-            device, "FanSpeed", "FanSpeed", 1, (1, 8),
+            device,
+            "FanSpeed",
+            "FanSpeed",
+            1,
+            (1, 8),
         )
         assert config["state_topic"] == "gv2mqtt/number/AABBCCDDEEFF0011/state/FanSpeed"
 
     def test_device_info(self):
         device = _make_device()
         config = build_number_discovery_config(
-            device, "Test", "Test", 1, (0, 100),
+            device,
+            "Test",
+            "Test",
+            1,
+            (0, 100),
         )
         assert config["device"]["name"] == "Test Device"
         assert config["device"]["model"] == "H7160"
@@ -112,7 +131,11 @@ class TestNumberDiscoveryConfig:
     def test_origin(self):
         device = _make_device()
         config = build_number_discovery_config(
-            device, "Test", "Test", 1, (0, 100),
+            device,
+            "Test",
+            "Test",
+            1,
+            (0, 100),
         )
         assert config["origin"]["name"] == "govee2mqtt-py"
 
@@ -169,7 +192,10 @@ class TestHumidifierDiscoveryConfig:
     def test_humidifier_config(self):
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_humidifier_discovery_config(
-            device, ["Auto", "Manual", "Sleep"], 30, 80,
+            device,
+            ["Auto", "Manual", "Sleep"],
+            30,
+            80,
         )
         assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011-humidifier"
         assert config["device_class"] == "humidifier"
@@ -185,19 +211,34 @@ class TestHumidifierDiscoveryConfig:
     def test_command_topic_reuses_power_switch(self):
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_humidifier_discovery_config(device, [], None, None)
-        assert config["command_topic"] == "gv2mqtt/switch/AABBCCDDEEFF0011/command/powerSwitch"
+        assert (
+            config["command_topic"]
+            == "gv2mqtt/switch/AABBCCDDEEFF0011/command/powerSwitch"
+        )
 
     def test_target_humidity_topics(self):
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_humidifier_discovery_config(device, [], None, None)
-        assert config["target_humidity_command_topic"] == "gv2mqtt/humidifier/AABBCCDDEEFF0011/set-target"
-        assert config["target_humidity_state_topic"] == "gv2mqtt/humidifier/AABBCCDDEEFF0011/notify-target"
+        assert (
+            config["target_humidity_command_topic"]
+            == "gv2mqtt/humidifier/AABBCCDDEEFF0011/set-target"
+        )
+        assert (
+            config["target_humidity_state_topic"]
+            == "gv2mqtt/humidifier/AABBCCDDEEFF0011/notify-target"
+        )
 
     def test_mode_topics(self):
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_humidifier_discovery_config(device, ["Auto"], None, None)
-        assert config["mode_command_topic"] == "gv2mqtt/humidifier/AABBCCDDEEFF0011/set-mode"
-        assert config["mode_state_topic"] == "gv2mqtt/humidifier/AABBCCDDEEFF0011/notify-mode"
+        assert (
+            config["mode_command_topic"]
+            == "gv2mqtt/humidifier/AABBCCDDEEFF0011/set-mode"
+        )
+        assert (
+            config["mode_state_topic"]
+            == "gv2mqtt/humidifier/AABBCCDDEEFF0011/notify-mode"
+        )
 
     def test_no_modes_omitted(self):
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
@@ -380,9 +421,16 @@ class TestTemperatureDiscoveryConfig:
     def test_basic_config(self):
         device = _make_device(device_type=DeviceType.HEATER)
         config = build_temperature_number_config(
-            device, "targetTemperature", 40, 100, "C",
+            device,
+            "targetTemperature",
+            40,
+            100,
+            "C",
         )
-        assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011-temperature-targetTemperature"
+        assert (
+            config["unique_id"]
+            == "gv2mqtt-AABBCCDDEEFF0011-temperature-targetTemperature"
+        )
         assert config["name"] == "Target Temperature"
         assert config["device_class"] == "temperature"
         assert config["unit_of_measurement"] == "\u00b0C"
@@ -393,23 +441,40 @@ class TestTemperatureDiscoveryConfig:
     def test_fahrenheit_unit(self):
         device = _make_device(device_type=DeviceType.HEATER)
         config = build_temperature_number_config(
-            device, "targetTemperature", 100, 212, "F",
+            device,
+            "targetTemperature",
+            100,
+            212,
+            "F",
         )
         assert config["unit_of_measurement"] == "\u00b0F"
 
     def test_command_topic(self):
         device = _make_device(device_type=DeviceType.HEATER)
         config = build_temperature_number_config(
-            device, "targetTemperature", 40, 100, "C",
+            device,
+            "targetTemperature",
+            40,
+            100,
+            "C",
         )
-        assert config["command_topic"] == "gv2mqtt/AABBCCDDEEFF0011/set-temperature/targetTemperature/C"
+        assert (
+            config["command_topic"]
+            == "gv2mqtt/AABBCCDDEEFF0011/set-temperature/targetTemperature/C"
+        )
 
     def test_state_topic(self):
         device = _make_device(device_type=DeviceType.HEATER)
         config = build_temperature_number_config(
-            device, "targetTemperature", 40, 100, "C",
+            device,
+            "targetTemperature",
+            40,
+            100,
+            "C",
         )
-        assert config["state_topic"] == "gv2mqtt/AABBCCDDEEFF0011/advise-set-temperature"
+        assert (
+            config["state_topic"] == "gv2mqtt/AABBCCDDEEFF0011/advise-set-temperature"
+        )
 
 
 class TestTemperatureStatePayload:
@@ -492,7 +557,7 @@ class TestSegmentRange:
         )
         seg_range = get_segment_range(device)
         assert seg_range is not None
-        assert list(seg_range) == list(range(0, 15))
+        assert list(seg_range) == list(range(15))
 
 
 class TestSegmentLightConfig:
@@ -620,7 +685,11 @@ class TestPresetButtonConfig:
     def test_basic_config(self):
         device = _make_device()
         config = build_work_mode_preset_button_config(
-            device, "Activate Mode: Auto", "Auto", 3, 0,
+            device,
+            "Activate Mode: Auto",
+            "Auto",
+            3,
+            0,
         )
         assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011-preset-Auto-3-0"
         assert config["name"] == "Activate Mode: Auto"
@@ -629,14 +698,24 @@ class TestPresetButtonConfig:
     def test_command_topic_reuses_number(self):
         device = _make_device()
         config = build_work_mode_preset_button_config(
-            device, "Test", "Sleep", 5, 0,
+            device,
+            "Test",
+            "Sleep",
+            5,
+            0,
         )
-        assert config["command_topic"] == "gv2mqtt/number/AABBCCDDEEFF0011/command/Sleep/5"
+        assert (
+            config["command_topic"] == "gv2mqtt/number/AABBCCDDEEFF0011/command/Sleep/5"
+        )
 
     def test_preset_with_value(self):
         device = _make_device()
         config = build_work_mode_preset_button_config(
-            device, "Activate Normal Preset 2", "Normal", 1, 2,
+            device,
+            "Activate Normal Preset 2",
+            "Normal",
+            1,
+            2,
         )
         assert config["payload_press"] == "2"
         assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011-preset-Normal-1-2"
@@ -644,7 +723,11 @@ class TestPresetButtonConfig:
     def test_device_info(self):
         device = _make_device()
         config = build_work_mode_preset_button_config(
-            device, "Test", "Auto", 3, 0,
+            device,
+            "Test",
+            "Auto",
+            3,
+            0,
         )
         assert config["device"]["name"] == "Test Device"
         assert "origin" in config

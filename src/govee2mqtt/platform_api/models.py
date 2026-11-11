@@ -11,10 +11,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-
 # ---------------------------------------------------------------------------
 # Enum types with forward-compat (unknown values stay as strings)
 # ---------------------------------------------------------------------------
+
 
 class DeviceType(str, Enum):
     LIGHT = "devices.types.light"
@@ -67,6 +67,7 @@ class DeviceCapabilityKind(str, Enum):
 # Parameter sub-models
 # ---------------------------------------------------------------------------
 
+
 class IntegerRange(BaseModel):
     min: int
     max: int
@@ -95,6 +96,7 @@ class ArrayOption(BaseModel):
 
 class StructField(BaseModel):
     """A field within a STRUCT parameter. The field_type is a nested DeviceParameters."""
+
     field_name: str = Field(alias="fieldName")
     data_type: str = Field(alias="dataType")
     # Flattened from the nested dataType-discriminated union
@@ -113,6 +115,7 @@ class StructField(BaseModel):
 
 class DeviceParameters(BaseModel):
     """Parameters block from a capability — discriminated by dataType."""
+
     data_type: str = Field(alias="dataType")
 
     # ENUM fields
@@ -162,6 +165,7 @@ class DeviceParameters(BaseModel):
 # Capability
 # ---------------------------------------------------------------------------
 
+
 class DeviceCapability(BaseModel):
     kind: DeviceCapabilityKind = Field(alias="type")
     instance: str
@@ -187,6 +191,7 @@ class DeviceCapability(BaseModel):
 # ---------------------------------------------------------------------------
 # Device info (from list-devices endpoint)
 # ---------------------------------------------------------------------------
+
 
 class HttpDeviceInfo(BaseModel):
     sku: str
@@ -216,7 +221,12 @@ class HttpDeviceInfo(BaseModel):
 
     def get_color_temperature_range(self) -> tuple[int, int] | None:
         cap = self.capability_by_instance("colorTemperatureK")
-        if cap and cap.parameters and cap.parameters.is_integer and cap.parameters.range:
+        if (
+            cap
+            and cap.parameters
+            and cap.parameters.is_integer
+            and cap.parameters.range
+        ):
             return (cap.parameters.range.min, cap.parameters.range.max)
         return None
 
@@ -224,6 +234,7 @@ class HttpDeviceInfo(BaseModel):
 # ---------------------------------------------------------------------------
 # Device state (from get-device-state endpoint)
 # ---------------------------------------------------------------------------
+
 
 class DeviceCapabilityState(BaseModel):
     kind: DeviceCapabilityKind = Field(alias="type")
@@ -248,6 +259,7 @@ class HttpDeviceState(BaseModel):
 # ---------------------------------------------------------------------------
 # API response wrappers
 # ---------------------------------------------------------------------------
+
 
 class GetDevicesResponse(BaseModel):
     code: int

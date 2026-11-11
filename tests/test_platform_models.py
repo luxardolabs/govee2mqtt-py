@@ -3,13 +3,12 @@
 import json
 from pathlib import Path
 
-
 from govee2mqtt.platform_api.models import (
     DeviceCapabilityKind,
     DeviceType,
     GetDeviceScenesResponse,
-    GetDeviceStateResponse,
     GetDevicesResponse,
+    GetDeviceStateResponse,
 )
 
 TEST_DATA = Path(__file__).parent / "test_data"
@@ -52,7 +51,6 @@ class TestListDevices:
     def test_parse_rest_list_devices(self):
         """rest-list-devices.json is from the older HTTP API v2, not Platform API v1.
         It has a different schema so we skip it for Platform API model tests."""
-        pass
 
 
 class TestDeviceState:
@@ -154,4 +152,3 @@ class TestRestAppliances:
     def test_parse_rest_appliances(self):
         """rest-appliances.json is from the older HTTP API v2, not Platform API v1.
         It has a different schema so we skip it for Platform API model tests."""
-        pass

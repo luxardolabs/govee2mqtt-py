@@ -78,7 +78,5 @@ class Cache:
         """Remove all expired entries."""
         if not self._db:
             return
-        await self._db.execute(
-            "DELETE FROM cache WHERE expires_at < ?", (time.time(),)
-        )
+        await self._db.execute("DELETE FROM cache WHERE expires_at < ?", (time.time(),))
         await self._db.commit()

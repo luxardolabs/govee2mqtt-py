@@ -6,8 +6,8 @@ from govee2mqtt.device.device import Device
 from govee2mqtt.device.state import DeviceColor
 from govee2mqtt.lan_api.models import LanDevice, LanDeviceStatus
 from govee2mqtt.platform_api.models import (
-    DeviceCapabilityState,
     DeviceCapabilityKind,
+    DeviceCapabilityState,
     DeviceType,
     HttpDeviceInfo,
     HttpDeviceState,
@@ -89,8 +89,12 @@ class TestTopicSafeId:
 
 class TestDeviceState:
     def _make_device_with_http_state(
-        self, *, power: int = 1, brightness: int = 50,
-        color_rgb: int = 0xFF0000, kelvin: int = 0,
+        self,
+        *,
+        power: int = 1,
+        brightness: int = 50,
+        color_rgb: int = 0xFF0000,
+        kelvin: int = 0,
         online: bool = True,
     ) -> Device:
         device = Device("H6601", "AA:BB:CC:DD:EE:FF:00:11")
@@ -131,7 +135,9 @@ class TestDeviceState:
             ),
         ]
         device.set_http_device_state(
-            HttpDeviceState(sku="H6601", device="AA:BB:CC:DD:EE:FF:00:11", capabilities=caps)
+            HttpDeviceState(
+                sku="H6601", device="AA:BB:CC:DD:EE:FF:00:11", capabilities=caps
+            )
         )
         return device
 
@@ -176,7 +182,8 @@ class TestLanDeviceState:
         )
         device.set_lan_device_status(
             LanDeviceStatus(
-                on=True, brightness=80,
+                on=True,
+                brightness=80,
                 color=DeviceColor(r=255, g=0, b=0),
                 color_temperature_kelvin=0,
             )
@@ -196,8 +203,10 @@ class TestLanDeviceState:
         )
         device.set_lan_device_status(
             LanDeviceStatus(
-                on=False, brightness=0,
-                color=DeviceColor(), color_temperature_kelvin=0,
+                on=False,
+                brightness=0,
+                color=DeviceColor(),
+                color_temperature_kelvin=0,
             )
         )
         state = device.device_state()
@@ -216,7 +225,8 @@ class TestLanDeviceState:
     def test_set_lan_status_returns_changed(self):
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         status1 = LanDeviceStatus(
-            on=True, brightness=50,
+            on=True,
+            brightness=50,
             color=DeviceColor(r=100, g=100, b=100),
             color_temperature_kelvin=0,
         )
@@ -224,14 +234,16 @@ class TestLanDeviceState:
         assert device.set_lan_device_status(status1) is True
         # Same state returns False
         status2 = LanDeviceStatus(
-            on=True, brightness=50,
+            on=True,
+            brightness=50,
             color=DeviceColor(r=100, g=100, b=100),
             color_temperature_kelvin=0,
         )
         assert device.set_lan_device_status(status2) is False
         # Different state returns True
         status3 = LanDeviceStatus(
-            on=True, brightness=75,
+            on=True,
+            brightness=75,
             color=DeviceColor(r=100, g=100, b=100),
             color_temperature_kelvin=0,
         )
@@ -284,7 +296,9 @@ class TestMultiSourceMerge:
             ),
         ]
         device.set_http_device_state(
-            HttpDeviceState(sku="H6072", device="AA:BB:CC:DD:EE:FF:00:11", capabilities=caps)
+            HttpDeviceState(
+                sku="H6072", device="AA:BB:CC:DD:EE:FF:00:11", capabilities=caps
+            )
         )
 
         # Small delay so LAN timestamp is definitively later
@@ -293,7 +307,8 @@ class TestMultiSourceMerge:
         # Set LAN state (newer)
         device.set_lan_device_status(
             LanDeviceStatus(
-                on=True, brightness=80,
+                on=True,
+                brightness=80,
                 color=DeviceColor(r=255, g=0, b=0),
                 color_temperature_kelvin=0,
             )
@@ -310,7 +325,8 @@ class TestMultiSourceMerge:
         # Set LAN state first (older)
         device.set_lan_device_status(
             LanDeviceStatus(
-                on=True, brightness=50,
+                on=True,
+                brightness=50,
                 color=DeviceColor(r=0, g=255, b=0),
                 color_temperature_kelvin=0,
             )
@@ -342,7 +358,9 @@ class TestMultiSourceMerge:
             ),
         ]
         device.set_http_device_state(
-            HttpDeviceState(sku="H6072", device="AA:BB:CC:DD:EE:FF:00:11", capabilities=caps)
+            HttpDeviceState(
+                sku="H6072", device="AA:BB:CC:DD:EE:FF:00:11", capabilities=caps
+            )
         )
 
         state = device.device_state()
@@ -358,7 +376,8 @@ class TestMultiSourceMerge:
         )
         device.set_lan_device_status(
             LanDeviceStatus(
-                on=True, brightness=100,
+                on=True,
+                brightness=100,
                 color=DeviceColor(r=255, g=255, b=255),
                 color_temperature_kelvin=6500,
             )

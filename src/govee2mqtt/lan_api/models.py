@@ -85,6 +85,7 @@ class LanDeviceStatus:
 # Message builders — each returns bytes ready to send over UDP
 # ---------------------------------------------------------------------------
 
+
 def _encode(msg: dict) -> bytes:
     return json.dumps(msg, separators=(",", ":")).encode("utf-8")
 
@@ -107,27 +108,31 @@ def build_brightness_command(percent: int) -> bytes:
 
 
 def build_color_rgb_command(r: int, g: int, b: int) -> bytes:
-    return _encode({
-        "msg": {
-            "cmd": "colorwc",
-            "data": {
-                "color": {"r": r, "g": g, "b": b},
-                "colorTemInKelvin": 0,
-            },
+    return _encode(
+        {
+            "msg": {
+                "cmd": "colorwc",
+                "data": {
+                    "color": {"r": r, "g": g, "b": b},
+                    "colorTemInKelvin": 0,
+                },
+            }
         }
-    })
+    )
 
 
 def build_color_temperature_command(kelvin: int) -> bytes:
-    return _encode({
-        "msg": {
-            "cmd": "colorwc",
-            "data": {
-                "color": {"r": 0, "g": 0, "b": 0},
-                "colorTemInKelvin": kelvin,
-            },
+    return _encode(
+        {
+            "msg": {
+                "cmd": "colorwc",
+                "data": {
+                    "color": {"r": 0, "g": 0, "b": 0},
+                    "colorTemInKelvin": kelvin,
+                },
+            }
         }
-    })
+    )
 
 
 def parse_lan_message(data: bytes) -> tuple[str, dict] | None:

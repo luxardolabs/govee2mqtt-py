@@ -32,16 +32,16 @@ from govee2mqtt.hass.number import (
     build_number_discovery_config,
     build_number_state_payload,
 )
+from govee2mqtt.hass.select import (
+    build_scene_select_config,
+    build_work_mode_select_config,
+    build_work_mode_select_state,
+)
 from govee2mqtt.hass.sensor import (
     build_property_sensor_config,
     build_property_sensor_state,
     build_status_sensor_config,
     build_status_sensor_state,
-)
-from govee2mqtt.hass.select import (
-    build_scene_select_config,
-    build_work_mode_select_config,
-    build_work_mode_select_state,
 )
 from govee2mqtt.hass.switch import (
     build_switch_discovery_config,
@@ -53,7 +53,11 @@ from govee2mqtt.hass.temperature import (
     parse_temperature_constraints,
 )
 from govee2mqtt.hass.work_mode import ParsedWorkMode
-from govee2mqtt.platform_api.models import DeviceCapability, DeviceCapabilityKind, DeviceType
+from govee2mqtt.platform_api.models import (
+    DeviceCapability,
+    DeviceCapabilityKind,
+    DeviceType,
+)
 from govee2mqtt.service.state_manager import StateManager
 
 logger = logging.getLogger(__name__)
@@ -64,7 +68,12 @@ HASS_REGISTER_DELAY = 15  # seconds
 _TOGGLE_KINDS = {DeviceCapabilityKind.TOGGLE, DeviceCapabilityKind.ON_OFF}
 
 # Instances handled by the light entity — don't create switches for these
-_LIGHT_HANDLED_INSTANCES = {"powerSwitch", "brightness", "colorRgb", "colorTemperatureK"}
+_LIGHT_HANDLED_INSTANCES = {
+    "powerSwitch",
+    "brightness",
+    "colorRgb",
+    "colorTemperatureK",
+}
 
 # Device types that get humidifier entities
 _HUMIDIFIER_DEVICE_TYPES = {DeviceType.HUMIDIFIER, DeviceType.DEHUMIDIFIER}
@@ -102,12 +111,15 @@ class HassRouter:
         """Publish discovery configs, mark online, and publish initial state."""
         devices = self.state_manager.all_devices()
         light_devices = [
-            d for d in devices
+            d
+            for d in devices
             if d.device_type() == DeviceType.LIGHT and d.http_device_info
         ]
         api_devices = [d for d in devices if d.http_device_info]
 
-        logger.info("Registering %d light entities with Home Assistant", len(light_devices))
+        logger.info(
+            "Registering %d light entities with Home Assistant", len(light_devices)
+        )
 
         # --- Light entities ---
         for device in light_devices:
@@ -116,9 +128,7 @@ class HassRouter:
 
             config = build_light_discovery_config(device, effects)
             topic_id = device.topic_safe_id()
-            disco_topic = (
-                f"{self.disco_prefix}/light/gv2mqtt-{topic_id}/config"
-            )
+            disco_topic = f"{self.disco_prefix}/light/gv2mqtt-{topic_id}/config"
             await self.mqtt.publish_json(disco_topic, config, retain=True)
 
             # --- Segment entities ---
@@ -132,7 +142,8 @@ class HassRouter:
                     await self.mqtt.publish_json(seg_disco, seg_config, retain=True)
                 logger.info(
                     "Registered %d segment entities for %s",
-                    len(seg_range), device,
+                    len(seg_range),
+                    device,
                 )
 
             await asyncio.sleep(0.1)
@@ -141,8 +152,14 @@ class HassRouter:
         for device in api_devices:
             topic_id = device.topic_safe_id()
             regs: dict[str, list[str]] = {
-                "switch": [], "sensor": [], "button": [], "select": [],
-                "number": [], "humidifier": [], "temperature": [], "segment": [],
+                "switch": [],
+                "sensor": [],
+                "button": [],
+                "select": [],
+                "number": [],
+                "humidifier": [],
+                "temperature": [],
+                "segment": [],
             }
 
             # Status sensor (always)
@@ -164,24 +181,29 @@ class HassRouter:
             # Switch entities for Toggle/OnOff capabilities (skip light-handled ones)
             if device.http_device_info:
                 for cap in device.http_device_info.capabilities:
-                    if cap.kind in _TOGGLE_KINDS and cap.instance not in _LIGHT_HANDLED_INSTANCES:
+                    if (
+                        cap.kind in _TOGGLE_KINDS
+                        and cap.instance not in _LIGHT_HANDLED_INSTANCES
+                    ):
                         sw_config = build_switch_discovery_config(device, cap.instance)
-                        disco_topic = (
-                            f"{self.disco_prefix}/switch/{sw_config['unique_id']}/config"
+                        disco_topic = f"{self.disco_prefix}/switch/{sw_config['unique_id']}/config"
+                        await self.mqtt.publish_json(
+                            disco_topic, sw_config, retain=True
                         )
-                        await self.mqtt.publish_json(disco_topic, sw_config, retain=True)
                         regs["switch"].append(cap.instance)
 
                     # Property sensors (temperature, humidity, etc)
                     if cap.kind == DeviceCapabilityKind.PROPERTY:
                         temp_scale = self.state_manager.temperature_scale
                         prop_config = build_property_sensor_config(
-                            device, cap.instance, temp_scale,
+                            device,
+                            cap.instance,
+                            temp_scale,
                         )
-                        disco_topic = (
-                            f"{self.disco_prefix}/sensor/{prop_config['unique_id']}/config"
+                        disco_topic = f"{self.disco_prefix}/sensor/{prop_config['unique_id']}/config"
+                        await self.mqtt.publish_json(
+                            disco_topic, prop_config, retain=True
                         )
-                        await self.mqtt.publish_json(disco_topic, prop_config, retain=True)
                         regs["sensor"].append(cap.instance)
 
                     # Work mode number entities
@@ -205,10 +227,10 @@ class HassRouter:
                 real_scenes = [s for s in scenes if s]
                 if real_scenes:
                     select_config = build_scene_select_config(device, scenes)
-                    disco_topic = (
-                        f"{self.disco_prefix}/select/{select_config['unique_id']}/config"
+                    disco_topic = f"{self.disco_prefix}/select/{select_config['unique_id']}/config"
+                    await self.mqtt.publish_json(
+                        disco_topic, select_config, retain=True
                     )
-                    await self.mqtt.publish_json(disco_topic, select_config, retain=True)
                     regs["select"].append("scene")
 
             # Humidifier entity for humidifier/dehumidifier device types
@@ -258,22 +280,29 @@ class HassRouter:
                 # Contiguous range → number slider
                 label = mode.get_label()
                 config = build_number_discovery_config(
-                    device, label, mode.name, mode.value, cr,
+                    device,
+                    label,
+                    mode.name,
+                    mode.value,
+                    cr,
                 )
-                disco_topic = (
-                    f"{self.disco_prefix}/number/{config['unique_id']}/config"
-                )
+                disco_topic = f"{self.disco_prefix}/number/{config['unique_id']}/config"
                 await self.mqtt.publish_json(disco_topic, config, retain=True)
                 regs["number"].append(mode.name)
-                wm_infos.append({
-                    "mode_name": mode.name,
-                    "work_mode_value": mode.value,
-                })
+                wm_infos.append(
+                    {
+                        "mode_name": mode.name,
+                        "work_mode_value": mode.value,
+                    }
+                )
             elif mode.should_show_as_preset():
                 # Preset mode (no values, no range) → single activate button
                 label = f"Activate Mode: {mode.get_label()}"
                 btn_config = build_work_mode_preset_button_config(
-                    device, label, mode.name, mode.value,
+                    device,
+                    label,
+                    mode.name,
+                    mode.value,
                     mode.get_default_value(),
                 )
                 disco_topic = (
@@ -286,7 +315,11 @@ class HassRouter:
                 for wm_val in mode.values:
                     label = f"Activate {mode.name} Preset {wm_val.name or wm_val.value}"
                     btn_config = build_work_mode_preset_button_config(
-                        device, label, mode.name, mode.value, wm_val.value,
+                        device,
+                        label,
+                        mode.name,
+                        mode.value,
+                        wm_val.value,
                     )
                     disco_topic = (
                         f"{self.disco_prefix}/button/{btn_config['unique_id']}/config"
@@ -319,20 +352,24 @@ class HassRouter:
         # Use the user-configured temperature scale preference
         unit = self.state_manager.temperature_scale
         config = build_temperature_number_config(
-            device, cap.instance, min_temp, max_temp, unit,
+            device,
+            cap.instance,
+            min_temp,
+            max_temp,
+            unit,
         )
-        disco_topic = (
-            f"{self.disco_prefix}/number/{config['unique_id']}/config"
-        )
+        disco_topic = f"{self.disco_prefix}/number/{config['unique_id']}/config"
         await self.mqtt.publish_json(disco_topic, config, retain=True)
         regs["temperature"].append(cap.instance)
 
         if device.id not in self._temperature_info:
             self._temperature_info[device.id] = []
-        self._temperature_info[device.id].append({
-            "instance": cap.instance,
-            "unit": unit,
-        })
+        self._temperature_info[device.id].append(
+            {
+                "instance": cap.instance,
+                "unit": unit,
+            }
+        )
 
     async def _register_humidifier_entity(
         self, device: Device, regs: dict[str, list[str]]
@@ -351,9 +388,7 @@ class HassRouter:
         self._humidity_ranges[device.id] = (min_h, max_h)
 
         config = build_humidifier_discovery_config(device, modes, min_h, max_h)
-        disco_topic = (
-            f"{self.disco_prefix}/humidifier/{config['unique_id']}/config"
-        )
+        disco_topic = f"{self.disco_prefix}/humidifier/{config['unique_id']}/config"
         await self.mqtt.publish_json(disco_topic, config, retain=True)
         regs["humidifier"].append("humidifier")
         self._humidifier_modes[device.id] = modes
@@ -386,7 +421,9 @@ class HassRouter:
             if state:
                 temp_scale = self.state_manager.temperature_scale
                 prop_config = build_property_sensor_config(
-                    device, instance, temp_scale,
+                    device,
+                    instance,
+                    temp_scale,
                 )
                 await self.mqtt.publish(
                     f"gv2mqtt/sensor/{prop_config['unique_id']}/state", state
@@ -395,9 +432,7 @@ class HassRouter:
         # Scene select state
         if "scene" in regs.get("select", []):
             scene = device._active_scene.name if device._active_scene else ""
-            await self.mqtt.publish(
-                f"gv2mqtt/{topic_id}/notify-mode-scene", scene
-            )
+            await self.mqtt.publish(f"gv2mqtt/{topic_id}/notify-mode-scene", scene)
 
         # Work mode select state
         if "workMode" in regs.get("select", []):
@@ -413,7 +448,9 @@ class HassRouter:
 
             safe_mode = _topic_safe_string(wm_info["mode_name"])
             val = build_number_state_payload(
-                device, wm_info["mode_name"], wm_info["work_mode_value"],
+                device,
+                wm_info["mode_name"],
+                wm_info["work_mode_value"],
             )
             if val is not None:
                 await self.mqtt.publish(
@@ -431,9 +468,7 @@ class HassRouter:
         # Humidifier entity states
         if regs.get("humidifier"):
             state = build_humidifier_state_payload(device)
-            await self.mqtt.publish(
-                f"gv2mqtt/humidifier/{topic_id}/state", state
-            )
+            await self.mqtt.publish(f"gv2mqtt/humidifier/{topic_id}/state", state)
 
             min_h = (self._humidity_ranges.get(device.id, (None, None)))[0] or 0
             target = build_humidifier_target_payload(device, min_h)
@@ -443,9 +478,7 @@ class HassRouter:
 
             modes = self._humidifier_modes.get(device.id, [])
             mode = build_humidifier_mode_payload(device, modes)
-            await self.mqtt.publish(
-                f"gv2mqtt/humidifier/{topic_id}/notify-mode", mode
-            )
+            await self.mqtt.publish(f"gv2mqtt/humidifier/{topic_id}/notify-mode", mode)
 
     # ------------------------------------------------------------------
     # State notification
@@ -476,9 +509,7 @@ class HassRouter:
     # Command handling
     # ------------------------------------------------------------------
 
-    async def handle_light_command(
-        self, topic_id: str, payload: str
-    ) -> None:
+    async def handle_light_command(self, topic_id: str, payload: str) -> None:
         """Handle a light command from HA."""
         device = self.state_manager.resolve_device(topic_id)
         if device is None:
@@ -541,9 +572,7 @@ class HassRouter:
                     if is_light:
                         await self.state_manager.device_power_on(device, True)
                     elif brightness is None:
-                        await self.state_manager.device_set_brightness(
-                            device, 100
-                        )
+                        await self.state_manager.device_set_brightness(device, 100)
 
             await self._post_command_state_update(device)
 
@@ -592,7 +621,9 @@ class HassRouter:
         except Exception as exc:
             logger.error(
                 "Error handling segment %d command for %s: %s",
-                segment, device, exc,
+                segment,
+                device,
+                exc,
             )
 
     async def handle_switch_command(
@@ -613,7 +644,9 @@ class HassRouter:
         except Exception as exc:
             logger.error(
                 "Error handling switch command for %s/%s: %s",
-                device, instance, exc,
+                device,
+                instance,
+                exc,
             )
 
     async def handle_number_command(
@@ -633,7 +666,10 @@ class HassRouter:
 
         logger.info(
             "Number command for %s: mode=%s wm=%d value=%d",
-            device, mode_name, work_mode, value,
+            device,
+            mode_name,
+            work_mode,
+            value,
         )
 
         try:
@@ -641,12 +677,12 @@ class HassRouter:
             await self._post_command_state_update(device)
         except Exception as exc:
             logger.error(
-                "Error handling number command for %s: %s", device, exc,
+                "Error handling number command for %s: %s",
+                device,
+                exc,
             )
 
-    async def handle_humidifier_set_target(
-        self, topic_id: str, payload: str
-    ) -> None:
+    async def handle_humidifier_set_target(self, topic_id: str, payload: str) -> None:
         """Handle a humidifier target humidity command from HA."""
         device = self.state_manager.resolve_device(topic_id)
         if device is None:
@@ -669,12 +705,12 @@ class HassRouter:
             await self._post_command_state_update(device)
         except Exception as exc:
             logger.error(
-                "Error setting humidity for %s: %s", device, exc,
+                "Error setting humidity for %s: %s",
+                device,
+                exc,
             )
 
-    async def handle_humidifier_set_mode(
-        self, topic_id: str, payload: str
-    ) -> None:
+    async def handle_humidifier_set_mode(self, topic_id: str, payload: str) -> None:
         """Handle a humidifier mode command from HA."""
         device = self.state_manager.resolve_device(topic_id)
         if device is None:
@@ -699,7 +735,9 @@ class HassRouter:
 
             default_val = mode.get_default_value()
             await self.state_manager.device_set_humidifier_mode(
-                device, mode.value, default_val,
+                device,
+                mode.value,
+                default_val,
             )
             await self.mqtt.publish(
                 f"gv2mqtt/humidifier/{topic_id}/notify-mode", mode_name
@@ -707,7 +745,9 @@ class HassRouter:
             await self._post_command_state_update(device)
         except Exception as exc:
             logger.error(
-                "Error setting humidifier mode for %s: %s", device, exc,
+                "Error setting humidifier mode for %s: %s",
+                device,
+                exc,
             )
 
     async def handle_set_temperature(
@@ -727,12 +767,17 @@ class HassRouter:
 
         logger.info(
             "Temperature command for %s: instance=%s value=%d%s",
-            device, instance, value, unit,
+            device,
+            instance,
+            value,
+            unit,
         )
 
         try:
             await self.state_manager.device_set_target_temperature(
-                device, instance, value,
+                device,
+                instance,
+                value,
             )
             await self.mqtt.publish(
                 f"gv2mqtt/{topic_id}/advise-set-temperature", str(value)
@@ -740,7 +785,9 @@ class HassRouter:
             await self._post_command_state_update(device)
         except Exception as exc:
             logger.error(
-                "Error setting temperature for %s: %s", device, exc,
+                "Error setting temperature for %s: %s",
+                device,
+                exc,
             )
 
     async def handle_request_platform_data(self, topic_id: str) -> None:
@@ -768,9 +815,7 @@ class HassRouter:
         try:
             await self.state_manager.device_set_scene(device, scene)
             # Publish the selected scene back to the state topic
-            await self.mqtt.publish(
-                f"gv2mqtt/{topic_id}/notify-mode-scene", scene
-            )
+            await self.mqtt.publish(f"gv2mqtt/{topic_id}/notify-mode-scene", scene)
             await self._post_command_state_update(device)
         except Exception as exc:
             logger.error("Error setting scene for %s: %s", device, exc)
@@ -799,15 +844,17 @@ class HassRouter:
 
             default_val = mode.get_default_value()
             await self.state_manager.device_set_work_mode(
-                device, mode.value, default_val,
+                device,
+                mode.value,
+                default_val,
             )
-            await self.mqtt.publish(
-                f"gv2mqtt/{topic_id}/notify-work-mode", mode_name
-            )
+            await self.mqtt.publish(f"gv2mqtt/{topic_id}/notify-work-mode", mode_name)
             await self._post_command_state_update(device)
         except Exception as exc:
             logger.error(
-                "Error setting work mode for %s: %s", device, exc,
+                "Error setting work mode for %s: %s",
+                device,
+                exc,
             )
 
     async def _post_command_state_update(self, device: Device) -> None:
@@ -874,7 +921,10 @@ class HassRouter:
                 try:
                     work_mode = int(parts[5])
                     await self.handle_number_command(
-                        topic_id, mode_name, work_mode, payload,
+                        topic_id,
+                        mode_name,
+                        work_mode,
+                        payload,
                     )
                 except ValueError:
                     logger.warning("Invalid work_mode: %s", parts[5])
@@ -904,7 +954,10 @@ class HassRouter:
                 instance = parts[3]
                 unit = parts[4]
                 await self.handle_set_temperature(
-                    topic_id, instance, unit, payload,
+                    topic_id,
+                    instance,
+                    unit,
+                    payload,
                 )
                 return
 

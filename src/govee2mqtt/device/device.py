@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from govee2mqtt.device.state import DeviceColor, DeviceState
@@ -144,22 +144,22 @@ class Device:
 
     def set_http_device_info(self, info: HttpDeviceInfo) -> None:
         self.http_device_info = info
-        self.last_http_device_update = datetime.now(timezone.utc)
+        self.last_http_device_update = datetime.now(UTC)
 
     def set_http_device_state(self, state: HttpDeviceState) -> None:
         self.http_device_state = state
-        self.last_http_device_state_update = datetime.now(timezone.utc)
+        self.last_http_device_state_update = datetime.now(UTC)
         self._clear_scene_if_color_changed()
 
     def set_lan_device(self, lan_dev: LanDevice) -> None:
         self.lan_device = lan_dev
-        self.last_lan_device_update = datetime.now(timezone.utc)
+        self.last_lan_device_update = datetime.now(UTC)
 
     def set_lan_device_status(self, status: LanDeviceStatus) -> bool:
         """Update LAN status. Returns True if state changed."""
         old = self.lan_device_status
         self.lan_device_status = status
-        self.last_lan_device_status_update = datetime.now(timezone.utc)
+        self.last_lan_device_status_update = datetime.now(UTC)
         self._clear_scene_if_color_changed()
         if old is None:
             return True
@@ -173,7 +173,7 @@ class Device:
     def set_iot_device_status(self, status: IotDeviceStatus) -> None:
         """Update IoT device status."""
         self.iot_device_status = status
-        self.last_iot_device_status_update = datetime.now(timezone.utc)
+        self.last_iot_device_status_update = datetime.now(UTC)
         self._clear_scene_if_color_changed()
 
     @property
@@ -182,7 +182,7 @@ class Device:
         return self.lan_device is not None
 
     def set_last_polled(self) -> None:
-        self.last_polled = datetime.now(timezone.utc)
+        self.last_polled = datetime.now(UTC)
 
     # ------------------------------------------------------------------
     # Active scene tracking
@@ -203,7 +203,10 @@ class Device:
         state = self.device_state()
         if state is None:
             return
-        if state.color != self._active_scene.color or state.kelvin != self._active_scene.kelvin:
+        if (
+            state.color != self._active_scene.color
+            or state.kelvin != self._active_scene.kelvin
+        ):
             logger.info(
                 "Clearing scene because color/kelvin changed: "
                 "current=(%s, %d) scene=(%s, %d)",

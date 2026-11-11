@@ -18,7 +18,8 @@ def camel_case_to_display(name: str) -> str:
 
 
 def build_switch_discovery_config(
-    device: Device, instance: str,
+    device: Device,
+    instance: str,
 ) -> dict[str, Any]:
     """Build HA MQTT discovery config for a switch entity."""
     topic_id = device.topic_safe_id()

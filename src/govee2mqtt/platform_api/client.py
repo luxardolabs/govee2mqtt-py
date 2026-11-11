@@ -15,8 +15,8 @@ from govee2mqtt.platform_api.models import (
     DeviceCapability,
     DeviceCapabilityKind,
     GetDeviceScenesResponse,
-    GetDeviceStateResponse,
     GetDevicesResponse,
+    GetDeviceStateResponse,
     HttpDeviceInfo,
     HttpDeviceState,
 )
@@ -115,9 +115,7 @@ class GoveeApiClient:
     # Scenes
     # ------------------------------------------------------------------
 
-    async def get_device_scenes(
-        self, device: HttpDeviceInfo
-    ) -> list[DeviceCapability]:
+    async def get_device_scenes(self, device: HttpDeviceInfo) -> list[DeviceCapability]:
         if not device.supports_dynamic_scenes():
             return []
         data = await self._post(
@@ -210,9 +208,7 @@ class GoveeApiClient:
             raise ValueError(f"{instance} has no on/off options")
         return await self.control_device(device, cap, value)
 
-    async def set_power_state(
-        self, device: HttpDeviceInfo, on: bool
-    ) -> dict[str, Any]:
+    async def set_power_state(self, device: HttpDeviceInfo, on: bool) -> dict[str, Any]:
         cap = device.capability_by_instance("powerSwitch")
         if not cap:
             raise ValueError("Device has no powerSwitch capability")
@@ -228,7 +224,9 @@ class GoveeApiClient:
         if not cap:
             raise ValueError("Device has no brightness capability")
         if cap.parameters and cap.parameters.range:
-            percent = max(cap.parameters.range.min, min(cap.parameters.range.max, percent))
+            percent = max(
+                cap.parameters.range.min, min(cap.parameters.range.max, percent)
+            )
         return await self.control_device(device, cap, percent)
 
     async def set_color_rgb(
@@ -247,7 +245,9 @@ class GoveeApiClient:
         if not cap:
             raise ValueError("Device has no colorTemperatureK capability")
         if cap.parameters and cap.parameters.range:
-            kelvin = max(cap.parameters.range.min, min(cap.parameters.range.max, kelvin))
+            kelvin = max(
+                cap.parameters.range.min, min(cap.parameters.range.max, kelvin)
+            )
         return await self.control_device(device, cap, kelvin)
 
     async def set_scene_by_name(
@@ -270,9 +270,7 @@ class GoveeApiClient:
                                 "sensitivity": 100,
                                 "autoColor": 1,
                             }
-                            return await self.control_device(
-                                device, music_cap, value
-                            )
+                            return await self.control_device(device, music_cap, value)
 
         # Search scene capabilities
         all_caps: list[DeviceCapability] = list(device.capabilities)
@@ -280,13 +278,17 @@ class GoveeApiClient:
             all_caps.extend(await self.get_device_scenes(device))
         except Exception:
             logger.warning(
-                "Fetching scenes for %s failed; searching without them", device.sku, exc_info=True
+                "Fetching scenes for %s failed; searching without them",
+                device.sku,
+                exc_info=True,
             )
         try:
             all_caps.extend(await self.get_device_diy_scenes(device))
         except Exception:
             logger.warning(
-                "Fetching DIY scenes for %s failed; searching without them", device.sku, exc_info=True
+                "Fetching DIY scenes for %s failed; searching without them",
+                device.sku,
+                exc_info=True,
             )
 
         for cap in all_caps:
@@ -322,7 +324,9 @@ class GoveeApiClient:
         if not cap:
             raise ValueError("Device has no humidity capability")
         if cap.parameters and cap.parameters.range:
-            percent = max(cap.parameters.range.min, min(cap.parameters.range.max, percent))
+            percent = max(
+                cap.parameters.range.min, min(cap.parameters.range.max, percent)
+            )
         return await self.control_device(device, cap, percent)
 
     async def set_target_temperature(

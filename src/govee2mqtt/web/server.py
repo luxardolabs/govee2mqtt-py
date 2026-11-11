@@ -123,7 +123,9 @@ async def handle_device_scenes(request: web.Request) -> web.Response:
         scenes = await sm.api_client.list_scene_names(device.http_device_info)
         return web.json_response(scenes)
     except Exception:
-        logger.warning("Listing scenes for %s failed; returning none", device, exc_info=True)
+        logger.warning(
+            "Listing scenes for %s failed; returning none", device, exc_info=True
+        )
         return web.json_response([])
 
 

@@ -155,16 +155,18 @@ class TestMessageBuilders:
 
 class TestParseLanMessage:
     def test_parse_scan_response(self):
-        raw = json.dumps({
-            "msg": {
-                "cmd": "scan",
-                "data": {
-                    "ip": "10.10.7.54",
-                    "device": "AA:BB:CC:DD:EE:FF:00:11",
-                    "sku": "H6072",
-                },
+        raw = json.dumps(
+            {
+                "msg": {
+                    "cmd": "scan",
+                    "data": {
+                        "ip": "10.10.7.54",
+                        "device": "AA:BB:CC:DD:EE:FF:00:11",
+                        "sku": "H6072",
+                    },
+                }
             }
-        }).encode()
+        ).encode()
         result = parse_lan_message(raw)
         assert result is not None
         cmd, data = result
@@ -172,12 +174,19 @@ class TestParseLanMessage:
         assert data["sku"] == "H6072"
 
     def test_parse_status_response(self):
-        raw = json.dumps({
-            "msg": {
-                "cmd": "devStatus",
-                "data": {"onOff": 1, "brightness": 50, "color": {"r": 0, "g": 0, "b": 0}, "colorTemInKelvin": 4000},
+        raw = json.dumps(
+            {
+                "msg": {
+                    "cmd": "devStatus",
+                    "data": {
+                        "onOff": 1,
+                        "brightness": 50,
+                        "color": {"r": 0, "g": 0, "b": 0},
+                        "colorTemInKelvin": 4000,
+                    },
+                }
             }
-        }).encode()
+        ).encode()
         result = parse_lan_message(raw)
         assert result is not None
         cmd, data = result
