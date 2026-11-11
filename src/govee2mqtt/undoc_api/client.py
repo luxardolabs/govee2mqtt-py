@@ -7,6 +7,7 @@ import time
 import uuid
 
 import httpx
+from pydantic import ValidationError
 
 from govee2mqtt.undoc_api.models import IotKey, LoginAccountResponse, UndocDeviceEntry
 
@@ -117,8 +118,8 @@ class GoveeUndocApi:
         for entry in devices_raw:
             try:
                 devices.append(UndocDeviceEntry.model_validate(entry))
-            except Exception as exc:
-                logger.debug("Skipping unparseable device entry: %s", exc)
+            except ValidationError:
+                logger.warning("Skipping unparseable device entry", exc_info=True)
 
         logger.info("Undocumented API returned %d devices", len(devices))
         return devices

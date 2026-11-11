@@ -92,5 +92,5 @@ class MqttClient:
             try:
                 await self._client.__aexit__(None, None, None)
             except Exception:
-                pass
+                logger.warning("MQTT disconnect raised; dropping the client anyway", exc_info=True)
             self._client = None

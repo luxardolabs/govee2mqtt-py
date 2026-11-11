@@ -156,8 +156,12 @@ class StateManager:
                     device.set_lan_device_status(status)
                     device.set_last_polled()
                     return True
-            except Exception as exc:
-                logger.debug("LAN poll failed for %s, falling back: %s", device, exc)
+            except Exception:
+                logger.warning(
+                    "LAN poll failed for %s; falling back to the next transport",
+                    device,
+                    exc_info=True,
+                )
 
         # Try IoT (async push — response comes via MQTT listener)
         if self._can_use_iot(device):
@@ -167,8 +171,12 @@ class StateManager:
                 await self._iot_client.request_status(device.undoc_device_topic)
                 device.set_last_polled()
                 return True  # IoT will push state asynchronously
-            except Exception as exc:
-                logger.debug("IoT poll failed for %s, falling back: %s", device, exc)
+            except Exception:
+                logger.warning(
+                    "IoT poll failed for %s; falling back to the next transport",
+                    device,
+                    exc_info=True,
+                )
 
         # Fall back to Platform API
         if not device.http_device_info:
@@ -209,8 +217,12 @@ class StateManager:
                     await self._lan_client.send_turn(device.lan_device.ip, on)
                     logger.info("LAN: set %s power=%s", device, on)
                     return
-                except Exception as exc:
-                    logger.debug("LAN power failed for %s, falling back: %s", device, exc)
+                except Exception:
+                    logger.warning(
+                        "LAN power failed for %s; falling back to the next transport",
+                        device,
+                        exc_info=True,
+                    )
 
             if self._can_use_iot(device):
                 try:
@@ -219,8 +231,12 @@ class StateManager:
                     await self._iot_client.send_power(device.undoc_device_topic, on, device.sku)
                     logger.info("IoT: set %s power=%s", device, on)
                     return
-                except Exception as exc:
-                    logger.debug("IoT power failed for %s, falling back: %s", device, exc)
+                except Exception:
+                    logger.warning(
+                        "IoT power failed for %s; falling back to the next transport",
+                        device,
+                        exc_info=True,
+                    )
 
             info = self._get_http_info(device)
             await self._api_client.set_power_state(info, on)
@@ -235,8 +251,12 @@ class StateManager:
                     await self._lan_client.send_brightness(device.lan_device.ip, percent)
                     logger.info("LAN: set %s brightness=%d", device, percent)
                     return
-                except Exception as exc:
-                    logger.debug("LAN brightness failed for %s, falling back: %s", device, exc)
+                except Exception:
+                    logger.warning(
+                        "LAN brightness failed for %s; falling back to the next transport",
+                        device,
+                        exc_info=True,
+                    )
 
             if self._can_use_iot(device):
                 try:
@@ -245,8 +265,12 @@ class StateManager:
                     await self._iot_client.send_brightness(device.undoc_device_topic, percent)
                     logger.info("IoT: set %s brightness=%d", device, percent)
                     return
-                except Exception as exc:
-                    logger.debug("IoT brightness failed for %s, falling back: %s", device, exc)
+                except Exception:
+                    logger.warning(
+                        "IoT brightness failed for %s; falling back to the next transport",
+                        device,
+                        exc_info=True,
+                    )
 
             info = self._get_http_info(device)
             await self._api_client.set_brightness(info, percent)
@@ -264,8 +288,12 @@ class StateManager:
                     logger.info("LAN: set %s color=rgb(%d,%d,%d)", device, r, g, b)
                     device.set_active_scene(None)
                     return
-                except Exception as exc:
-                    logger.debug("LAN color failed for %s, falling back: %s", device, exc)
+                except Exception:
+                    logger.warning(
+                        "LAN color failed for %s; falling back to the next transport",
+                        device,
+                        exc_info=True,
+                    )
 
             if self._can_use_iot(device):
                 try:
@@ -275,8 +303,12 @@ class StateManager:
                     logger.info("IoT: set %s color=rgb(%d,%d,%d)", device, r, g, b)
                     device.set_active_scene(None)
                     return
-                except Exception as exc:
-                    logger.debug("IoT color failed for %s, falling back: %s", device, exc)
+                except Exception:
+                    logger.warning(
+                        "IoT color failed for %s; falling back to the next transport",
+                        device,
+                        exc_info=True,
+                    )
 
             info = self._get_http_info(device)
             await self._api_client.set_color_rgb(info, r, g, b)
@@ -295,8 +327,12 @@ class StateManager:
                     logger.info("LAN: set %s color_temp=%dK", device, kelvin)
                     device.set_active_scene(None)
                     return
-                except Exception as exc:
-                    logger.debug("LAN color_temp failed for %s, falling back: %s", device, exc)
+                except Exception:
+                    logger.warning(
+                        "LAN color_temp failed for %s; falling back to the next transport",
+                        device,
+                        exc_info=True,
+                    )
 
             if self._can_use_iot(device):
                 try:
@@ -306,8 +342,12 @@ class StateManager:
                     logger.info("IoT: set %s color_temp=%dK", device, kelvin)
                     device.set_active_scene(None)
                     return
-                except Exception as exc:
-                    logger.debug("IoT color_temp failed for %s, falling back: %s", device, exc)
+                except Exception:
+                    logger.warning(
+                        "IoT color_temp failed for %s; falling back to the next transport",
+                        device,
+                        exc_info=True,
+                    )
 
             info = self._get_http_info(device)
             await self._api_client.set_color_temperature(info, kelvin)

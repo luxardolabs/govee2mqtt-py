@@ -279,11 +279,15 @@ class GoveeApiClient:
         try:
             all_caps.extend(await self.get_device_scenes(device))
         except Exception:
-            pass
+            logger.warning(
+                "Fetching scenes for %s failed; searching without them", device.sku, exc_info=True
+            )
         try:
             all_caps.extend(await self.get_device_diy_scenes(device))
         except Exception:
-            pass
+            logger.warning(
+                "Fetching DIY scenes for %s failed; searching without them", device.sku, exc_info=True
+            )
 
         for cap in all_caps:
             if cap.kind not in (

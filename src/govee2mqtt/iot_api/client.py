@@ -173,8 +173,8 @@ class IotClient:
                         await self._on_state_update(
                             packet.sku, packet.device, packet
                         )
-                except Exception as exc:
-                    logger.debug("Error processing IoT message: %s", exc)
+                except Exception:
+                    logger.warning("Error processing IoT message; message dropped", exc_info=True)
         except aiomqtt.MqttError as exc:
             if self._running:
                 logger.warning("IoT MQTT disconnected: %s", exc)
@@ -196,7 +196,7 @@ class IotClient:
             try:
                 await self._client.__aexit__(None, None, None)
             except Exception:
-                pass
+                logger.warning("IoT MQTT disconnect raised; dropping the client anyway", exc_info=True)
             self._client = None
 
         logger.info("IoT client stopped")

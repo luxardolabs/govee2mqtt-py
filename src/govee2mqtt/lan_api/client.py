@@ -211,7 +211,11 @@ class LanClient:
                     pass
             sock.close()
         except Exception:
-            pass
+            logger.warning(
+                "Broadcast-address discovery failed; scanning only the %d address(es) found so far",
+                len(addrs),
+                exc_info=True,
+            )
         return list(set(addrs))
 
     # ------------------------------------------------------------------
