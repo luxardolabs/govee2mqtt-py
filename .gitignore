@@ -13,6 +13,22 @@ htmlcov/
 *.pem
 *.p12
 /data/
-CLAUDE.md
-.claude/
 Makefile.local
+
+.claude/settings.local.json
+# Claude Code hook session state (luxarch --emit hooks)
+.claude/.hooks-heartbeat
+.claude/.luxpm-ledger.json
+.claude/.luxpm-searched.json
+.claude/.luxpm-search-terms.json
+.claude/.luxpm-path-searches.json
+.claude/.luxpm-hold-notices.json
+.claude/.release-guides-read.json
+.claude/settings.json.bak
+.claude/.push-hold
+.claude/.session-commits.json
+.claude/hooks/__pycache__/
+.claude/worktrees/
+.claude/.*.lock
+.claude/.*.tmp
+.claude/.*.unreadable-*
