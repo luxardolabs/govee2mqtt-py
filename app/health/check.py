@@ -20,7 +20,9 @@ def main() -> int:
     port = int(_get_config("GOVEE_HTTP_PORT", "8056") or "8056")
     url = f"http://127.0.0.1:{port}/api/devices"
     try:
-        with urllib.request.urlopen(url, timeout=_TIMEOUT_SECONDS) as resp:
+        # never through a proxy: HTTP_PROXY in the container would route this loopback probe away
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url, timeout=_TIMEOUT_SECONDS) as resp:
             return 0 if resp.status == 200 else 1
     except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
         sys.stderr.write(f"unhealthy: {url}: {exc}\n")

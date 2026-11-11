@@ -1,5 +1,6 @@
 """Tests for the web UI API."""
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -328,6 +329,82 @@ class TestWebSecurity:
         client = await aiohttp_client(app)
         resp = await client.get("/api/devices", headers={"Host": "govee.lan:8056"})
         assert resp.status == 200
+
+    SCENES = "/api/device/AA:BB:CC:DD:EE:FF:00:11/scenes"
+
+    async def test_cross_site_read_cannot_spend_cloud_quota(
+        self, aiohttp_client: AiohttpClient, app: web.Application
+    ) -> None:
+        # an <img src=http://<ip>:8056/api/device/<id>/scenes> on any page: each hit is a
+        # Govee cloud call; the browser marks it Sec-Fetch-Site: cross-site
+        sm = app[STATE_MANAGER_KEY]
+        sm.api_client.list_scene_names = AsyncMock(return_value=["Sunrise"])
+        client = await aiohttp_client(app)
+        for site in ("cross-site", "same-site"):
+            resp = await client.get(
+                self.SCENES, headers={"Sec-Fetch-Site": site, "Sec-Fetch-Dest": "image"}
+            )
+            assert resp.status == 403
+        sm.api_client.list_scene_names.assert_not_called()
+
+    @pytest.mark.parametrize("site", ["same-origin", "none", None])
+    async def test_own_page_and_scripts_still_read(
+        self, aiohttp_client: AiohttpClient, app: web.Application, site: str | None
+    ) -> None:
+        sm = app[STATE_MANAGER_KEY]
+        sm.api_client.list_scene_names = AsyncMock(return_value=["Sunrise"])
+        client = await aiohttp_client(app)
+        headers = (
+            {} if site is None else {"Sec-Fetch-Site": site}
+        )  # None: curl, HA, scripts
+        resp = await client.get(self.SCENES, headers=headers)
+        assert resp.status == 200
+        assert await resp.json() == ["Sunrise"]
+
+    async def test_reverse_proxy_origin_for_an_allowed_name(
+        self, aiohttp_client: AiohttpClient, tmp_path: Path
+    ) -> None:
+        # nginx `proxy_pass http://127.0.0.1:8056;` in front of https://govee.lan: Host is the
+        # upstream address, Origin is the name the browser used
+        app = _make_test_app(tmp_path, allowed_hosts=frozenset({"govee.lan"}))
+        client = await aiohttp_client(app)
+        resp = await client.post(
+            self.POWER_ON,
+            json={},
+            headers={"Host": "127.0.0.1:8056", "Origin": "https://govee.lan"},
+        )
+        assert resp.status == 200
+
+    @pytest.mark.parametrize(
+        "origin",
+        [
+            "https://evil.example",
+            "http://192.168.1.50",
+            "https://govee.lan.evil.example",
+        ],
+    )
+    async def test_proxy_allowance_is_not_any_origin(
+        self, aiohttp_client: AiohttpClient, tmp_path: Path, origin: str
+    ) -> None:
+        app = _make_test_app(tmp_path, allowed_hosts=frozenset({"govee.lan"}))
+        client = await aiohttp_client(app)
+        resp = await client.post(
+            self.POWER_ON, json={}, headers={"Host": "127.0.0.1:8056", "Origin": origin}
+        )
+        assert resp.status == 403
+
+    async def test_unencodable_host_is_a_bad_request_not_a_crash(
+        self, aiohttp_client: AiohttpClient, app: web.Application
+    ) -> None:
+        client = await aiohttp_client(app)
+        reader, writer = await asyncio.open_connection(client.host, client.port)
+        writer.write(
+            b"GET /api/devices HTTP/1.1\r\nHost: a\xe2\x80\xa8b\r\nConnection: close\r\n\r\n"
+        )
+        await writer.drain()
+        status_line = await reader.readline()
+        writer.close()
+        assert status_line.startswith(b"HTTP/1.1 400"), status_line
 
 
 def test_host_allowed_rules() -> None:

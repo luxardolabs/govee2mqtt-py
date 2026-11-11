@@ -21,6 +21,11 @@ STATE_MANAGER_KEY = web.AppKey("state_manager", StateManager)
 ROUTER_KEY = web.AppKey("router", HassRouter)
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# A browser labels every request with the relation of the page that made it (Fetch Metadata).
+# Only the dashboard itself (same-origin), a typed URL or bookmark (none), and non-browser
+# clients (no header) may reach the API; another site's page may not even read it, because a
+# read such as /scenes spends the Govee cloud quota.
+_FOREIGN_SITES = frozenset({"cross-site", "same-site"})
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
@@ -91,6 +96,20 @@ def _host_allowed(host: str | None, allowed_hosts: frozenset[str]) -> bool:
     return True
 
 
+def _origin_allowed(
+    origin: str, request_host: str, allowed_hosts: frozenset[str]
+) -> bool:
+    """The page's own origin, or a NAME the operator allowed (a reverse proxy rewrites Host).
+
+    Only names count, not any IP literal: a page served by another LAN device has an IP origin.
+    """
+    parts = urlsplit(origin)
+    if parts.netloc.lower() == request_host.lower():
+        return True
+    name = (parts.hostname or "").rstrip(".")
+    return bool(name) and name in allowed_hosts
+
+
 def _request_guard(
     allowed_hosts: frozenset[str],
 ) -> Callable[..., Awaitable[web.StreamResponse]]:
@@ -103,18 +122,26 @@ def _request_guard(
 
     @web.middleware
     async def guard(request: web.Request, handler: Handler) -> web.StreamResponse:
-        if not _host_allowed(request.url.host, allowed_hosts):
+        try:
+            host = request.url.host
+        except ValueError:  # a Host IDNA cannot encode (UnicodeError is a ValueError)
+            raise web.HTTPBadRequest(text="malformed Host header") from None
+        if not _host_allowed(host, allowed_hosts):
             logger.warning("Refused request for unexpected Host %r", request.host)
             raise web.HTTPForbidden(text="unexpected Host header")
+        if (
+            request.path.startswith("/api/")
+            and request.headers.get("Sec-Fetch-Site", "").lower() in _FOREIGN_SITES
+        ):
+            raise web.HTTPForbidden(text="cross-site request refused")
         if request.method not in _SAFE_METHODS:
             if request.content_type != "application/json":
                 raise web.HTTPUnsupportedMediaType(
                     text="state-changing requests must be application/json"
                 )
             origin = request.headers.get("Origin")
-            if (
-                origin is not None
-                and urlsplit(origin).netloc.lower() != request.host.lower()
+            if origin is not None and not _origin_allowed(
+                origin, request.host, allowed_hosts
             ):
                 logger.warning(
                     "Refused cross-origin %s from %r", request.method, origin

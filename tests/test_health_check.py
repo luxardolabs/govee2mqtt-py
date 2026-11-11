@@ -1,7 +1,9 @@
 """Tests for the container healthcheck (app.health.check)."""
 
 import asyncio
+import os
 import socket
+import sys
 
 import pytest
 from aiohttp import web
@@ -37,3 +39,42 @@ async def test_healthy_when_api_answers(monkeypatch: pytest.MonkeyPatch) -> None
 def test_unhealthy_when_nothing_listens(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GOVEE_HTTP_PORT", str(_free_port()))
     assert check.main() == 1
+
+
+async def test_healthy_even_when_a_proxy_is_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Docker's client `proxies` config (or a .env entry) puts HTTP_PROXY in every container; a
+    # loopback probe routed through it would read the running daemon as unhealthy.
+    async def devices(_request: web.Request) -> web.Response:
+        return web.json_response([])
+
+    app = web.Application()
+    app.router.add_get("/api/devices", devices)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = _free_port()
+    site = web.TCPSite(runner, "127.0.0.1", port)
+    await site.start()
+    monkeypatch.setenv("GOVEE_HTTP_PORT", str(port))
+    dead_proxy = f"http://127.0.0.1:{_free_port()}"
+    env = {
+        **os.environ,
+        "GOVEE_HTTP_PORT": str(port),
+        "HTTP_PROXY": dead_proxy,
+        "http_proxy": dead_proxy,
+        "no_proxy": "localhost",
+    }
+    try:
+        # a fresh process, as the HEALTHCHECK runs it (urllib caches its opener per process)
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "app.health.check",
+            env=env,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, err = await proc.communicate()
+        assert proc.returncode == 0, err.decode()
+    finally:
+        await runner.cleanup()
