@@ -1378,6 +1378,20 @@ TEST_SERVICES :=
 TEST_ENV      :=
 TEST_COV      := app
 
+# ── Image + release settings (above the build core / image block) ───────────────────────────────
+# The one version source; the image block tags :$(VERSION) and the release notes key on it.
+VERSION := $(shell cat VERSION)
+# OSS collector: other people run it on amd64 and arm64 (Pi), pulled from GHCR, which the release
+# PROMOTES by digest from the private registry (COLLECTOR-FLEET-STANDARD §1, release-public).
+PLATFORMS       := linux/amd64,linux/arm64
+PUBLIC_REGISTRY := ghcr.io
+# Image provenance (repo.oci_image_labels / dockerfile_provenance_args): the canonical build args.
+BUILD_TIMESTAMP := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+BUILD_ARGS = --build-arg BUILD_VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(COMMIT) --build-arg BUILD_TIMESTAMP=$(BUILD_TIMESTAMP)
+# A collector serves no probe-able HTTP health endpoint for the dev deploy: the smoke probes the
+# deployed container itself (this build's revision label + its own HEALTHCHECK reaching healthy).
+SMOKE_CONTAINERS := govee2mqtt-py
+
 # luxarch:build-core asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit build-core`.
 # ── Build core: the image names, where each is built from, and the quoting every block splices with ──
 # Emitted by `luxarch --emit build-core`. Paste it into the Makefile ABOVE the image block and the test
@@ -1466,6 +1480,1827 @@ endef
 override sq = $(if $(findstring $(IB_NL),$(1)),$(error REFUSING: a value a block splices into a recipe holds a newline. The recipe would split there and run what follows as commands. Remove it. The value is not printed because it may be a secret),'$(subst ','\'',$(1))')
 override sqw = $(foreach w,$(1),$(call sq,$(w)))
 # luxarch:build-core end - DO NOT edit this marker line: the image block's runtime guard reads its range.
+
+# luxarch:image-block asset v26 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit image-block`.
+# ── Images: ONE naming scheme, and the NAME declares what the image IS ──────────────────────────
+# Emitted by `luxarch --emit image-block`. Two axes, both readable from the name alone:
+#
+#   Registry-qualified  ->  DEPLOY artifact  ->  built AND PUSHED
+#   Bare (no registry)  ->  LOCAL artifact   ->  built from source every run, NEVER pushed
+#
+#   Immutable tag (:$(VERSION), :sha-…)  ->  a stack MAY pin it
+#   Moving tag (:dev, :latest)           ->  a human alias; NOTHING pins it, NOTHING builds FROM it
+#
+# Immutable tags are the point: a moving tag (`:dev` rolls as `:latest` does) cannot be a deployment
+# record, and a local-only image must not wear a registry name (repo.image_name_declares_provenance).
+# The why: --doc FLEET-BUILD-DEPLOY-STANDARD.
+
+# v24: the GitHub Release is the gh-release block's (`luxarch --emit gh-release`): paste it directly
+# BELOW this block, in the same makefile. `release` and `release-public` run its macros, every target
+# refuses without it, and the inline guard checks its lines as the block's own.
+# v18: the image names, build inputs, TEST_IMAGE and the quoting (`sq`, `sqw`) are the build core's
+# (`luxarch --emit build-core`): paste it directly ABOVE this block, in the same makefile. Every target
+# refuses without it, and the inline guard checks the core's lines as the block's own.
+# v14: the registry HOST is set ABOVE the block, never here: a private repo in its Makefile
+# (`REGISTRY := <host>:<port>`), a public one in its gitignored `Makefile.local`. Empty, every target
+# that pushes or pins refuses.
+REGISTRY      ?=
+# v17, optional: `PRIVATE_REGISTRY := <host>:<port>` declares the private registry. Set, REGISTRY (and
+# RELEASE_REGISTRY when it is REGISTRY) must be it; unset, REGISTRY is still never a public registry
+# service (v21), and a RELEASE_REGISTRY on another host than REGISTRY requires it.
+PRIVATE_REGISTRY ?=
+# v13: the registry the RELEASE goes to, the one prod pulls from. Set it above the block when prod
+# pulls elsewhere (`RELEASE_REGISTRY := registry.example.com`); one registry for both needs nothing.
+RELEASE_REGISTRY ?= $(REGISTRY)
+# One image's tags, `$(call img_<x>,<name>)`. With an EMPTY name each is the single-image VARIABLE
+# itself, so the ref checked is the ref pushed. None may be set from outside the makefile.
+override img_base       = $(if $(1),$(REGISTRY)/$(call img_name,$(1)),$(IMAGE))
+override img_release    = $(if $(1),$(RELEASE_REGISTRY)/$(call img_name,$(1)),$(RELEASE_IMAGE))
+override img_version    = $(if $(1),$(call img_release,$(1)):$(VERSION),$(VERSION_IMAGE))
+override img_sha        = $(if $(1),$(call img_base,$(1)):sha-$(COMMIT),$(SHA_IMAGE))
+override img_alias      = $(if $(1),$(call img_base,$(1)):dev,$(DEV_ALIAS))
+override img_candidate  = $(if $(1),$(call img_base,$(1)):candidate-$(COMMIT),$(CANDIDATE))
+override img_public     = $(if $(1),$(PUBLIC_REGISTRY)/$(call img_name,$(1)):$(VERSION),$(PUBLIC_IMAGE))
+# `$(call image_block_each,<macro>,<separator>)`: the macro once per image, in IMAGES order, joined by
+# the separator; with IMAGES empty, once for the one image. It is why `make -n` prints each image's
+# own commands.
+override image_block_each = $(call $(1),$(firstword $(IMAGE_LIST)))$(foreach i,$(wordlist 2,$(words $(IMAGE_LIST)),$(IMAGE_LIST)),$(2) $(call $(1),$(i)))
+
+# BASE — no tag; every tag composes from it. A comment sits ABOVE a value, never after it: make keeps
+# the spaces before an inline `#` in the value (test_emitted_makefiles_have_no_inline_comment_on_an_assignment).
+override IMAGE         := $(REGISTRY)/$(if $(IMAGE_PRIMARY),$($(IMAGE_PRIMARY)_IMAGE_NAME),$(IMAGE_NAME))
+override RELEASE_IMAGE := $(RELEASE_REGISTRY)/$(if $(IMAGE_PRIMARY),$($(IMAGE_PRIMARY)_IMAGE_NAME),$(IMAGE_NAME))
+override COMMIT        := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+
+# IMMUTABLE deploy tags — the ONLY tags a stack may pin (`TAG=` in .env.<env>).
+#   VERSION_IMAGE = cut releases, in the registry prod pulls from;  SHA_IMAGE = every other build,
+#   addressable, no ceremony, in the dev registry.
+override VERSION_IMAGE := $(RELEASE_IMAGE):$(VERSION)
+override SHA_IMAGE     := $(IMAGE):sha-$(COMMIT)
+
+# MOVING alias — for a human reading `docker images`. Never pinned by a stack, never a build input,
+# never a base. If you delete this line nothing breaks; that is the test of an alias.
+override DEV_ALIAS     := $(IMAGE):dev
+
+# v14: the architectures a release builds. EMPTY (the default) builds the host's one architecture with
+# `docker build --load`. Set it, as buildx's comma list above the block, only for an image someone ELSE
+# runs elsewhere (`PLATFORMS := linux/amd64,linux/arm64`): `release` and `publish-sha` then build every
+# platform once on the shared builder (`luxarch --emit buildx-setup`) under a `candidate-<commit>` tag,
+# scan EACH platform, and only then point the immutable tag at it (`imagetools create`).
+# --doc FLEET-BUILD-DEPLOY-STANDARD, "Architectures".
+PLATFORMS ?=
+override IMAGE_BLOCK_COMMA := ,
+override PLATFORM_LIST := $(subst $(IMAGE_BLOCK_COMMA), ,$(strip $(PLATFORMS)))
+# v14: a multi-arch candidate is pushed to REGISTRY, the private one, ALWAYS: a rejected candidate must
+# never be public. `imagetools create` copies the scanned digest into RELEASE_REGISTRY afterwards.
+override CANDIDATE     := $(IMAGE):candidate-$(COMMIT)
+
+# ── Deploy: build AND push, always together (a registry tag built and not pushed names nothing) ──
+# v14: every target that pushes or pins is ONE `set -e` shell (refusals, build, scan, push), so
+# `make -i`, a `-i` in MAKEFLAGS or `.IGNORE:` cannot carry on past a refusal. The pieces below are
+# shell text joined into that one line; never give one a recipe line of its own. The cut target is
+# `release`, the name the release skill, the standard and repo.github_release_wired use.
+
+# v17: the registries are the makefile's: each of REGISTRY, RELEASE_REGISTRY and PUBLIC_REGISTRY comes
+# from a makefile (`:=` in the Makefile or Makefile.local), and REGISTRY, where every candidate and
+# `:sha` goes, is never the public registry. Hosts compare lowercased, without :443, loopback forms as
+# localhost and docker hub's names as docker.io (not folded: 127.1, 2130706433, 0x7f.1).
+# v17: every ref the block pushes is DERIVED (`:=` in the block); one set from outside refuses.
+# v17: the make INVOCATION is judged too. Every name the block sets is `override`, so a command-line
+# value of one (silently ignored) refuses, as do `make -e`, `--eval`, MAKEFILES and MAKEFILE_LIST from
+# outside; and the makefile make read FIRST must be this directory's default one (no `-f <wrapper>`).
+# A stated limit: a makefile reading a file through HOME or PATH reads it in the clean evaluation too.
+override define require_make_inputs
+$(strip $(foreach w,$(MAKEOVERRIDES),$(if $(filter override,$(origin $(firstword $(subst :, ,$(subst =, ,$(w)))))),echo "REFUSING: $(firstword $(subst :, ,$(subst =, ,$(w)))) is set from the command line but the makefile defines it itself (an override): the image block refuses a value it would ignore"; exit 1; )))$(if $(filter-out --%,$(firstword $(MAKEFLAGS))),$(if $(findstring e,$(firstword $(MAKEFLAGS))),echo "REFUSING: make -e lets the environment override the makefile's own values: run make without -e"; exit 1; ))$(if $(filter --eval=%,$(MAKEFLAGS)),echo "REFUSING: make was run with --eval: it adds makefile text nobody committed. Run it without"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )\
+[ -z $(call sq,$(strip $(MAKEFILES))) ] || { \
+  echo "REFUSING: MAKEFILES is set, so make read makefiles before this one that nobody committed or named: unset it"; exit 1; }; \
+ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f $(call sq,$(CURDIR))/"$$m" ]; then ib_dm=$$m; break; fi; done; \
+[ -n "$$ib_dm" ] && [ $(call sq,$(abspath $(firstword $(MAKEFILE_LIST)))) = $(call sq,$(CURDIR))/"$$ib_dm" ] || { \
+  echo "REFUSING: make read "$(call sq,$(firstword $(MAKEFILE_LIST)))" first, not this directory's default makefile ($${ib_dm:-none}): run make without -f, so what it reads is what a clean evaluation reads"; exit 1; }
+endef
+
+override IB_DERIVED_REFS = IMAGE RELEASE_IMAGE CANDIDATE SHA_IMAGE DEV_ALIAS VERSION_IMAGE PUBLIC_IMAGE PUBLIC_LATEST_IMAGE MIRROR_IMAGE TEST_IMAGE
+override define require_registry
+$(require_make_inputs); $(if $(filter-out file override,$(origin REGISTRY)),echo "REFUSING: REGISTRY comes from the shell or the command line and not a makefile: set it above the image block with := (a public repo: in Makefile.local) and do not pass or export it. A registry taken from the shell is how an unscanned candidate reaches a public registry."; exit 1; )$(if $(filter-out file override,$(origin RELEASE_REGISTRY)),echo "REFUSING: RELEASE_REGISTRY comes from the shell or the command line and not a makefile: set it above the image block with := (a public repo: in Makefile.local) and do not pass or export it. A registry taken from the shell is how an unscanned candidate reaches a public registry."; exit 1; )$(if $(filter-out file override,$(origin PUBLIC_REGISTRY)),echo "REFUSING: PUBLIC_REGISTRY comes from the shell or the command line and not a makefile: set it above the image block with := (a public repo: in Makefile.local) and do not pass or export it. A registry taken from the shell is how an unscanned candidate reaches a public registry."; exit 1; )\
+[ -n $(call sq,$(strip $(REGISTRY))) ] && [ -n $(call sq,$(strip $(RELEASE_REGISTRY))) ] || { \
+  echo "REFUSING: REGISTRY is empty. Set it above the image block (a public repo: in Makefile.local)"; exit 1; }; \
+ib_host() { printf '%s\n' "$$1" | sed -e 's|/.*||' | tr 'A-Z' 'a-z' | sed -e 's/:443$$//' -e 's/^127\.[0-9]*\.[0-9]*\.[0-9]*\(:\|$$\)/localhost\1/' -e 's/^0\.0\.0\.0\(:\|$$\)/localhost\1/' -e 's/^\[::1\]\(:\|$$\)/localhost\1/' -e 's/^\(index\|registry-1\)\.docker\.io$$/docker.io/' -e 's/^registry\.hub\.docker\.com$$/docker.io/'; }; \
+rh=$$(ib_host $(call sq,$(strip $(REGISTRY)))); ph=$$(ib_host $(call sq,$(strip $(PUBLIC_REGISTRY)))); \
+[ -z "$$ph" ] || [ "$$rh" != "$$ph" ] || { \
+  echo "REFUSING: REGISTRY is PUBLIC_REGISTRY (one host: compared lowercased, without the default port :443, localhost and 127.0.0.1 alike). REGISTRY holds every candidate before its scan and every sha- build; the public registry gets only a released, rescanned version (make release-public)"; exit 1; }; \
+$(if $(filter-out file override,$(origin PRIVATE_REGISTRY)),echo "REFUSING: PRIVATE_REGISTRY comes from the shell or the command line and not a makefile: declare it above the image block as a literal"; exit 1; )\
+pv=$$(ib_host $(call sq,$(strip $(PRIVATE_REGISTRY)))); lh=$$(ib_host $(call sq,$(strip $(RELEASE_REGISTRY)))); \
+[ -z "$$pv" ] || [ "$$rh" = "$$pv" ] || { \
+  echo "REFUSING: REGISTRY is host $$rh, not PRIVATE_REGISTRY's $$pv, the registry this repo declares private: every candidate and every sha- build goes to REGISTRY"; exit 1; }; \
+[ -z "$$pv" ] || [ "$$lh" != "$$rh" ] || [ "$$lh" = "$$pv" ] || { \
+  echo "REFUSING: RELEASE_REGISTRY is REGISTRY (host $$lh) but not PRIVATE_REGISTRY's $$pv"; exit 1; }; \
+case "$$rh" in localhost|localhost:*|*.*|*:*) ;; *) \
+  echo "REFUSING: REGISTRY's first part $$rh has no . or :, so docker reads it as a Docker Hub namespace (docker.io/$$rh/…), a public registry. Give the private registry's host (<host>:<port>)"; exit 1 ;; esac; \
+case "$$rh" in docker.io|ghcr.io|quay.io|public.ecr.aws|gcr.io|*.gcr.io|*.pkg.dev|registry.gitlab.com|mcr.microsoft.com) \
+  echo "REFUSING: REGISTRY is $$rh, a public registry service: REGISTRY holds every candidate before its scan and every sha- build, so it is the private registry. Prod pulling from $$rh is RELEASE_REGISTRY := $$rh; REGISTRY stays private"; exit 1 ;; esac; \
+[ "$$lh" = "$$rh" ] || [ -n "$$pv" ] || { \
+  echo "REFUSING: RELEASE_REGISTRY (host $$lh) is not REGISTRY (host $$rh), so this repo releases somewhere other than where its candidates are built: declare REGISTRY's host private above the block (PRIVATE_REGISTRY := <host>:<port>), which the block then holds REGISTRY to"; exit 1; }; \
+$(require_derived_refs)
+endef
+
+# v17: the FACT behind the origin checks above. Every ref the block pushes must be its own formula
+# over the makefile's values (IMAGE is REGISTRY/IMAGE_NAME, SHA_IMAGE is IMAGE:sha-COMMIT, …): an
+# `override IMAGE :=` or an `override define IMAGE` in Makefile.local, or in a file MAKEFILES names,
+# has an origin of `override` and a value that is not the derivation. MAKEFILES itself refuses: it
+# reads makefiles nobody committed or named, before this one. And the values the refs are derived
+# from (the registries, the names, PLATFORMS, COMMIT) must be the ones a CLEAN evaluation of these
+# makefiles gives: make re-reads them under `env -i` (PATH and HOME only) with no command-line
+# variables, and any difference refuses. That is what `REGISTRY := $(LUX_REGISTRY)` or
+# `REGISTRY ?= $(SOME_REGISTRY)` inherited from a shell variable or the command line, which no origin
+# check of REGISTRY itself can see. Makefile.local (gitignored, the public repos' home for REGISTRY)
+# is read by the clean evaluation as by this one.
+# the make binary running this one (MAKE_COMMAND), for the clean evaluation: a `$(MAKE)` in a recipe
+# would run that line under `make -n`, and the line is the whole publish
+override IB_MAKE := $(MAKE_COMMAND)
+override IB_NAME = $(if $(IMAGE_PRIMARY),$($(IMAGE_PRIMARY)_IMAGE_NAME),$(IMAGE_NAME))
+# v21: the scanner that decides whether a candidate is pushed (LUXAUDIT_IMAGE or LUXAUDIT) is the
+# makefile's too. Set on the command line or composed from a command-line registry, it differed from the
+# clean evaluation and chose the scan's verdict.
+override IB_EVAL_VARS = REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY IMAGE_NAME IMAGES PLATFORMS COMMIT VERSION \
+  MIRROR_VERSION MIRROR_IMAGE_NAME LUXAUDIT_IMAGE LUXAUDIT $(foreach i,$(IMAGE_LIST),$(i)_IMAGE_NAME) $(IB_DERIVED_REFS)
+# v21: a recipe line is expanded whole before it runs, so a `$(eval)` inside a variable the block
+# expands late in it (BUILD_ARGS = $(eval REGISTRY := $(X))) re-set a value every check above had
+# approved. Each guarded recipe starts with ib_run_snap (the values as its expansion begins) and ends
+# with ib_unchanged, expanded last, which refuses before the line runs if any of them moved.
+override ib_now_vars = $(foreach v,$(IB_EVAL_VARS),$(v)=$(strip $($(v)))|)
+override define ib_run_snap
+$(eval override IB_RUN_SNAP := $(subst $$,$$$$,$(ib_now_vars)))
+endef
+override define ib_unchanged
+$(if $(and $(findstring |$(IB_RUN_SNAP)|,|$(ib_now_vars)|),$(findstring |$(ib_now_vars)|,|$(IB_RUN_SNAP)|)),,$(error REFUSING: a value the image block checked (a registry, an image name, the scanner) changed while make expanded the recipe, through a $$(eval) in a variable the block expands: nothing was built or pushed))
+endef
+override define require_derived_refs
+ib_bad=; \
+[ $(call sq,$(IMAGE)) = $(call sq,$(REGISTRY)/$(IB_NAME)) ] || ib_bad="$$ib_bad IMAGE"; \
+[ $(call sq,$(RELEASE_IMAGE)) = $(call sq,$(RELEASE_REGISTRY)/$(IB_NAME)) ] || ib_bad="$$ib_bad RELEASE_IMAGE"; \
+[ $(call sq,$(SHA_IMAGE)) = $(call sq,$(IMAGE):sha-$(COMMIT)) ] || ib_bad="$$ib_bad SHA_IMAGE"; \
+[ $(call sq,$(DEV_ALIAS)) = $(call sq,$(IMAGE):dev) ] || ib_bad="$$ib_bad DEV_ALIAS"; \
+[ $(call sq,$(CANDIDATE)) = $(call sq,$(IMAGE):candidate-$(COMMIT)) ] || ib_bad="$$ib_bad CANDIDATE"; \
+[ $(call sq,$(VERSION_IMAGE)) = $(call sq,$(RELEASE_IMAGE):$(VERSION)) ] || ib_bad="$$ib_bad VERSION_IMAGE"; \
+[ $(call sq,$(PUBLIC_IMAGE)) = $(call sq,$(PUBLIC_REGISTRY)/$(IB_NAME):$(VERSION)) ] || ib_bad="$$ib_bad PUBLIC_IMAGE"; \
+[ $(call sq,$(PUBLIC_LATEST_IMAGE)) = $(call sq,$(PUBLIC_REGISTRY)/$(IB_NAME):latest) ] || ib_bad="$$ib_bad PUBLIC_LATEST_IMAGE"; \
+[ $(call sq,$(MIRROR_IMAGE)) = $(call sq,$(REGISTRY)/$(MIRROR_IMAGE_NAME):$(MIRROR_VERSION)) ] || ib_bad="$$ib_bad MIRROR_IMAGE"; \
+[ $(call sq,$(TEST_IMAGE)) = $(call sq,$(notdir $(IB_NAME)):test) ] || ib_bad="$$ib_bad TEST_IMAGE"; \
+[ -z "$$ib_bad" ] || { \
+  echo "REFUSING:$$ib_bad is not the image block's derivation of it (an override, a define, or a setting placed below the block): every ref the block pushes is derived from REGISTRY and the image name, set above the block"; exit 1; }; \
+ib_now=$(call sq,$(foreach v,$(IB_EVAL_VARS),$(v)=$(strip $($(v)))|)); \
+ib_out=$$(cd $(call sq,$(CURDIR)) && env -i PATH="$$PATH" HOME="$$HOME" $(call sq,$(IB_MAKE)) -s --no-print-directory -f "$$ib_dm" '--eval=ib-clean-eval: ; @$$(info IB_CLEAN $$(foreach v,$$(IB_EVAL_VARS),$$(v)=$$(strip $$($$(v)))|)):' ib-clean-eval 2>&1) || true; \
+ib_clean=$$(printf '%s\n' "$$ib_out" | sed -n 's/^IB_CLEAN //p'); \
+[ -n "$$ib_clean" ] || { echo "REFUSING: the image block could not re-read this makefile in a clean environment (env -i, no command-line variables), so nothing proves its registries and names are the makefile's. make said: $$(printf '%s\n' "$$ib_out" | grep -v '^IB_CLEAN' | tail -n 3 | tr '\n' ' ')"; exit 1; }; \
+[ "$$ib_now" = "$$ib_clean" ] || { \
+  ib_diff=$$(awk -v a="$$ib_now" -v b="$$ib_clean" 'function load(s, M,   n, i, k, v, P) { n = split(s, P, "|"); for (i = 1; i <= n; i++) { k = P[i]; sub(/^ +/, "", k); if (k == "") continue; v = k; sub(/=.*/, "", k); sub(/^[^=]*=/, "", v); M[k] = v } } BEGIN { load(a, A); load(b, B); for (k in A) if (!(k in B) || A[k] != B[k]) printf "%s ", k; for (k in B) if (!(k in A)) printf "%s ", k }'); \
+  echo "REFUSING: $${ib_diff:-the variable list itself (IMAGES or another setting it is built from) }differ(s) from a clean evaluation of this makefile (env -i, no command-line variables): a value the block pushes with comes from the shell or the command line, directly or through a helper variable (REGISTRY := \$$(OTHER)). Write each registry as a literal above the block (REGISTRY := <host>:<port>, a public repo in Makefile.local)."; exit 1; }
+endef
+
+# v5: the scanner every push is gated by (luxaudit >= 0.13.0 in LUXAUDIT_IMAGE or LUXAUDIT), checked
+# before anything is built.
+override define require_scanner
+[ -n $(call sq,$(or $(LUXAUDIT_IMAGE),$(LUXAUDIT))) ] || { \
+  echo "REFUSING: set LUXAUDIT_IMAGE to the pinned luxaudit; the candidate must be scanned before it is pushed"; exit 2; }
+endef
+
+# v16: every image IMAGES lists is named, by a shell word, and no two publish to one name.
+override define require_images
+$(if $(IMAGE_LIST),for i in $(call sqw,$(IMAGE_LIST)); do case "$$i" in (''|[0-9]*|*[!A-Za-z0-9_]*) \
+  echo "REFUSING: IMAGES entry '$$i' is not a shell word ([A-Za-z_][A-Za-z0-9_]*)"; exit 1 ;; esac; done; \
+$(foreach i,$(IMAGE_LIST),[ -n $(call sq,$(strip $($(i)_IMAGE_NAME))) ] || { \
+  echo "REFUSING: IMAGES lists "$(call sq,$(i))" but "$(call sq,$(i)_IMAGE_NAME)" is empty: set it above the image block"; exit 1; }; )\
+[ $(words $(IMAGE_LIST) $(foreach i,$(IMAGE_LIST),$($(i)_IMAGE_NAME))) -eq $(words $(sort $(IMAGE_LIST)) $(sort $(foreach i,$(IMAGE_LIST),$($(i)_IMAGE_NAME)))) ] || { \
+  echo "REFUSING: IMAGES names one image twice or gives two images one IMAGE_NAME"; exit 1; }; )
+endef
+
+# A `sha-<commit>` tag is immutable only if the bits ARE that commit. `git rev-parse HEAD` says nothing
+# about the working tree: build with uncommitted changes and the registry holds an image named after
+# commit X that contains X plus whatever was dirty, which is indistinguishable afterwards from a
+# truthful one and worse than `:dev`, which is at least honestly ambiguous. One repo published
+# `sha-b55e9a7b25ed` carrying a lockfile that commit does not have: bump deps, `make dev-build` to see
+# it works, commit after. That is the routine order, and this recipe invited it. Untracked
+# files count, because they are in the build context. No escape hatch: every fleet repo builds and PUSHES,
+# and a stack runs what was pushed, so commit first. `make test-build` is for the TEST suite, not the stack.
+# v14: a FAILED `git status` refuses. v13 tested `[ -n "$$(git status --porcelain 2>/dev/null)" ]`,
+# and in a checkout git does not trust (owned by another user, no `safe.directory`) git exits 128 and
+# prints nothing, which read as a clean tree: the dirty tree was built, labelled HEAD and pushed.
+# v17: a tracked file git was told to stop checking refuses too. `git status` does not report a file
+# whose index entry is marked skip-worktree or assume-unchanged (`git update-index --skip-worktree`),
+# even after it is edited, and the edit is still in the build context: v16 read that tree as clean and
+# pushed `sha-<commit>` with bytes the commit does not have. `git ls-files -v` tags those entries (`S`
+# skip-worktree, a lowercase tag assume-unchanged), and any one of them refuses, because nothing then
+# proves its bytes are the commit's. A sparse checkout marks every file it leaves out, and those are
+# missing from the build context, so it refuses as well. Clear the mark, commit what it hid, publish.
+# v17: `git status` is asked without the local settings that hide things from it: an fsmonitor hook
+# reporting nothing changed, `status.showUntrackedFiles=no`, `submodule.<n>.ignore=all` or
+# `diff.ignoreSubmodules`. These refusals are the early, readable message; what makes the image the
+# commit is that it is BUILT from the commit (export_head below), not from this working tree.
+override define refuse_dirty_tree
+set -e; s=$$(git -c core.fsmonitor=false status --porcelain --untracked-files=all --ignore-submodules=none) || { \
+  echo "REFUSING: git status failed, so nothing proves the working tree is clean (see git's error above)"; exit 1; }; \
+if [ -n "$$s" ]; then \
+  echo "REFUSING: the working tree is dirty, so sha-"$(call sq,$(COMMIT))" would not describe these bits:"; \
+  printf '%s\n' "$$s" | sed 's/^/    /'; \
+  echo "Commit first, then deploy what you pushed (make dev-deploy). make test-build is for the TEST suite only; it cannot run the stack."; \
+  exit 1; \
+fi; \
+v=$$(git -c core.fsmonitor=false ls-files -v) || { \
+  echo "REFUSING: git ls-files -v failed, so nothing proves no tracked file is hidden from git status"; exit 1; }; \
+h=$$(printf '%s\n' "$$v" | grep -E '^([a-z]|S) ' || true); \
+if [ -n "$$h" ]; then \
+  echo "REFUSING: tracked files are marked skip-worktree/assume-unchanged, so git status cannot see an edit to them and sha-"$(call sq,$(COMMIT))" would not describe these bits:"; \
+  printf '%s\n' "$$h" | sed 's/^/    /'; \
+  echo "Clear the mark (git update-index --no-skip-worktree / --no-assume-unchanged <file>), commit what it hid, then publish."; \
+  exit 1; \
+fi
+endef
+
+# Refuse $(1) when the registry already holds it; $(2) says what to do instead. Fails CLOSED:
+# `manifest inspect` exits 1 for "no such manifest" AND for an unreachable registry, so only the
+# registry's own not-found answer reads as unpublished (a DNS blip must not let a re-push through).
+override define refuse_published
+if docker manifest inspect $(call sq,$(1)) >/dev/null 2>&1; then \
+  echo "REFUSING: "$(call sq,$(1))" is already PUBLISHED. It is immutable: something pins it."; \
+  echo $(call sq,$(2)); \
+  exit 1; \
+fi; \
+out=$$(docker manifest inspect $(call sq,$(1)) 2>&1) || case "$$out" in \
+  *[Nn]"o such manifest"*|*"manifest unknown"*) ;; \
+  *) echo "REFUSING: cannot verify "$(call sq,$(1))" is unpublished: $$out"; exit 1 ;; \
+esac
+endef
+
+# v17: every value the block splices into a docker command line is checked before anything runs, by
+# make itself (it never reaches a shell): no shell metacharacter ; & | ( ) $ < > # \ ` or newline in
+# BUILD_ARGS, PLATFORMS, BUILD_CONTEXT, DOCKERFILE, IMAGE_NAME, the registries, VERSION, COMMIT or any
+# image's `<name>_IMAGE_NAME` / `_BUILD_CONTEXT` / `_DOCKERFILE` / `_TARGET`. A `; set --` in BUILD_ARGS
+# ended the allowlist's word list, and a `_TARGET` was never checked at all. The one-word values (the
+# targets, PLATFORMS, the names, registries and VERSION) also hold no quote or space; a target is one
+# stage name ([A-Za-z0-9_.-]) and PLATFORMS a comma list of os/arch[/variant]. Then BUILD_ARGS goes
+# through its allowlist (export_build_args).
+override IB_LP := (
+override IB_RP := )
+override IB_HASH := \#
+override IB_BS := $(strip \ )
+override IB_DOLLAR := $$
+override IB_META := ; & | $(IB_LP) $(IB_RP) < > $(IB_HASH) $(IB_BS) ` $(IB_DOLLAR)
+# (a newline is reported as the WORD `newline`: `$(strip)` would erase the character itself, and did)
+override ib_meta = $(strip $(foreach c,$(IB_META),$(findstring $(c),$(1))) $(if $(findstring $(IB_NL),$(1)),newline))
+override IB_WORDS = PLATFORMS BUILD_CONTEXT DOCKERFILE IMAGE_NAME REGISTRY RELEASE_REGISTRY VERSION COMMIT \
+  $(foreach i,$(IMAGE_LIST),$(i)_IMAGE_NAME $(i)_TARGET $(i)_BUILD_CONTEXT $(i)_DOCKERFILE) \
+  MIRROR_VERSION MIRROR_IMAGE_NAME MIRROR_TARGET MIRROR_BUILD_CONTEXT MIRROR_DOCKERFILE
+override IB_SPLICED = BUILD_ARGS $(IB_WORDS)
+override ib_word_bad = $(or $(findstring ',$(1)),$(findstring ",$(1)),$(filter-out 0 1,$(words $(1))))
+override define require_build_inputs
+$(foreach v,$(IB_SPLICED),$(if $(call ib_meta,$($(v))),$(error REFUSING: $(v) holds a shell metacharacter (one of ; & | $(IB_LP) $(IB_RP) $(IB_DOLLAR) < > $(IB_HASH) backslash backtick or a newline). The image block splices it into the docker command line and checks every such value before anything runs)))$(foreach v,$(IB_WORDS),$(if $(call ib_word_bad,$($(v))),$(error REFUSING: $(v) must be one word with no quote or space: it is spliced into the docker command line)))$(if $(or $(findstring ',$(BUILD_ARGS)),$(findstring ",$(BUILD_ARGS))),$(error REFUSING: BUILD_ARGS holds a quote: each of its words is passed to docker as one argument as written))\
+for t in $(foreach i,$(or $(IMAGE_LIST),_),$(call sq,$(call img_target,$(filter-out _,$(i))))); do case "$$t" in ''|*[!A-Za-z0-9_.-]*) \
+  echo "REFUSING: a build target is one stage name ([A-Za-z0-9_.-]), not '$$t'"; exit 1 ;; esac; done; \
+for p in $(call sqw,$(PLATFORM_LIST)); do printf '%s\n' "$$p" | grep -Eq '^[a-z0-9]+/[a-z0-9_]+(/[a-z0-9]+)?$$' || { \
+  echo "REFUSING: PLATFORMS is a comma list of os/arch[/variant] (linux/amd64,linux/arm64), and '$$p' is not one"; exit 1; }; done;
+endef
+
+# v17: every image `release` and `publish-sha` push is BUILT FROM THE COMMIT, not from this working
+# tree. v16 refused a dirty tree and then built `.`, so whatever `git status` could not see shipped
+# under `sha-<commit>`: an edit hidden by a clean filter or an fsmonitor hook, a skip-worktree or
+# assume-unchanged file (in a submodule too), a submodule set to `ignore=all`, untracked files under
+# `status.showUntrackedFiles=no`, and every gitignored file `.dockerignore` does not exclude (docker
+# sends them all). A status check can only enumerate what it was told to look for; the export IS the
+# commit. HEAD is cloned (`--shared`, so no object is copied) into a temporary directory and checked
+# out there, with none of this checkout's local config, attributes or hooks, and with git's own
+# environment cleared first (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the object-store variables,
+# and config injected by a parent `git -c …`: GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT/KEY_n/VALUE_n,
+# GIT_TEMPLATE_DIR, GIT_ATTR_SOURCE), so the repository is the one this makefile is in; HEAD must be
+# the COMMIT make tagged the image with. The clone and checkout read NO config but their own: system
+# and global config are off (GIT_CONFIG_NOSYSTEM, and GIT_CONFIG_GLOBAL pointed at an empty file the
+# export creates, which also drops the XDG config; not /dev/null, which a host can have replaced with
+# a regular file, and one did) and so is the global attributes file, so only the commit's own .gitattributes apply and
+# no filter driver is defined: the bytes are the commit's (system attributes, GIT_ATTR_NOSYSTEM, too:
+# an `/etc/gitattributes` `eol=crlf` rewrote line endings). No filter runs, so git-lfs smudging is NOT
+# done: a file in the export whose content is an lfs pointer refuses, and so does any tracked path the
+# commit assigns a `filter=` (git-crypt, transcrypt: the image would hold ciphertext). git itself
+# answers which paths those are (`git check-attr filter` over every tracked path, per submodule), so
+# macros, quoted patterns and nested .gitattributes are read as git reads them.
+# Each initialized
+# submodule, recursively, is cloned the same way at the commit its superproject's tree records. The
+# builds run in that copy, at this makefile's place in it, so BUILD_CONTEXT, DOCKERFILE and any
+# relative path in BUILD_ARGS mean what they mean here, resolved inside the commit. A context or a
+# Dockerfile whose real path leaves the commit (a committed symlink to a directory outside it, an
+# absolute path) refuses: docker follows it, and the image would hold bytes no commit has.
+# Build caching is unchanged: BuildKit and the classic builder key a COPY on file content, not on the
+# path or mtime of the context, so an unchanged layer still hits the cache. The cost is one checkout
+# of the tree per publish, in TMPDIR.
+# Every temporary file or directory the block makes is removed by an EXIT trap, and that trap and each
+# HUP/INT/TERM trap first set those three signals to ignored. make passes a signal it gets on to the
+# recipe shell, so a signal to the whole process group (a Ctrl-C, a `kill` of the group) reaches the
+# shell twice, and the second can land while it handles the first; left trapped, it runs `exit` again
+# inside the cleanup and the shell ends before removing anything. The ignore is inherited, so the
+# `rm` the cleanup starts is not killed by it either.
+override define export_tree
+for v in $$(env | sed -n -e 's/^\(GIT_CONFIG_KEY_[0-9][0-9]*\)=.*/\1/p' -e 's/^\(GIT_CONFIG_VALUE_[0-9][0-9]*\)=.*/\1/p'); do unset "$$v"; done; \
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE \
+  GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_TEMPLATE_DIR GIT_ATTR_SOURCE; \
+top=$$(git -C $(call sq,$(CURDIR)) rev-parse --show-toplevel) && pre=$$(git -C $(call sq,$(CURDIR)) rev-parse --show-prefix) && \
+head=$$(git -C $(call sq,$(CURDIR)) rev-parse --verify HEAD) && short=$$(git -C $(call sq,$(CURDIR)) rev-parse --short=12 HEAD) || { \
+  echo "REFUSING: git cannot name this checkout's commit, so there is nothing to build from"; exit 1; }; \
+[ "$$short" = $(call sq,$(COMMIT)) ] || { \
+  echo "REFUSING: this checkout is at $$short, but the image would be tagged sha-"$(call sq,$(COMMIT))": $(if $(filter command line environment%,$(origin COMMIT)),COMMIT="$(call sq,$(COMMIT))" was set $(if $(findstring command,$(origin COMMIT)),on the command line,in the environment); do not set it,a GIT_DIR / GIT_WORK_TREE (or another GIT_*) variable pointed make at another repository; unset it). sha-<commit> names the commit it is built from."; exit 1; }; \
+ctxdir=$$(mktemp -d); trap 'trap "" HUP INT TERM; [ -z "$$ctxdir" ] || rm -rf "$$ctxdir"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+: > "$$ctxdir/empty"; \
+xgit() { GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$$ctxdir/empty" git -c core.attributesFile="$$ctxdir/empty" -c core.hooksPath="$$ctxdir/no-hooks" -c advice.detachedHead=false "$$@"; }; \
+xgit clone -q --no-checkout --shared "$$top" "$$ctxdir/src" && \
+xgit -C "$$ctxdir/src" checkout -q --detach "$$head" || { \
+  echo "REFUSING: could not check out $$head into a clean copy to build from"; exit 1; }; \
+subs=$$(git -C "$$top" submodule foreach --quiet --recursive 'printf "%s|%s\n" "$$displaypath" "$$sm_path"') || { \
+  echo "REFUSING: git submodule foreach failed, so the submodules cannot be exported"; exit 1; }; \
+printf '%s\n' "$$subs" | while IFS='|' read -r p s; do [ -n "$$p" ] || continue; \
+  sup=$${p%"$$s"}; sup=$${sup%/}; \
+  sha=$$(xgit -C "$$ctxdir/src/$$sup" rev-parse --verify "HEAD:$$s") && \
+  xgit clone -q --no-checkout --shared "$$top/$$p" "$$ctxdir/src/$$p" && \
+  xgit -C "$$ctxdir/src/$$p" checkout -q --detach "$$sha" || { \
+    echo "REFUSING: could not export submodule $$p at the commit $$head records for it"; exit 1; }; \
+done; \
+flt=$$( { printf '.\n'; printf '%s\n' "$$subs" | cut -d'|' -f1; } | while IFS= read -r m; do [ -n "$$m" ] || continue; \
+  d="$$ctxdir/src/$$m"; \
+  if [ "$$(xgit -C "$$d" ls-files -z | tr -cd '\n' | wc -c)" -ne 0 ]; then echo "$$m: a tracked path holds a newline"; continue; fi; \
+  xgit -C "$$d" ls-files -z | xgit -C "$$d" check-attr -z --stdin filter | tr '\0' '\n' | \
+  awk -v m="$$m" 'NR % 3 == 1 { p = $$0 } NR % 3 == 0 && $$0 != "unspecified" && $$0 != "unset" && $$0 != "set" { print (m == "." ? "" : m "/") p " (filter=" $$0 ")" }'; done); \
+nlp=$$(printf '%s\n' "$$flt" | grep 'holds a newline' | head -n 1 || true); \
+if [ -n "$$nlp" ]; then echo "REFUSING: $$nlp: the image block reads git's path lists one path per line and cannot read that one. No fleet repo has such a path; rename it."; exit 1; fi; \
+[ -z "$$flt" ] || { echo "REFUSING: the commit assigns a filter driver: $$(printf '%s' "$$flt" | tr '\n' ' '). The image is built from the commit's stored bytes with no filter run, so a filtered file (git-crypt or transcrypt ciphertext, a git-lfs pointer) would ship as stored."; exit 1; }; \
+lfs=$$(find "$$ctxdir/src" -name .git -prune -o -type f -size -2k -print 2>/dev/null | while IFS= read -r x; do if [ "$$(head -n 1 "$$x" 2>/dev/null)" = 'version https://git-lfs.github.com/spec/v1' ]; then printf '%s ' "$${x#$$ctxdir/src/}"; fi; done); \
+[ -z "$$lfs" ] || { echo "REFUSING: the commit stores git-lfs pointers ($$lfs): the image is built from the commit's own bytes with no filter run, so the pointer would ship in place of the file. git-lfs is not supported by the image block."; exit 1; }; \
+root=$$(cd "$$ctxdir/src" && pwd -P); cd "$$ctxdir/src/$$pre"
+endef
+
+# v21: the clean copy, then what the app images build from. `publish-mirror` takes the copy and checks
+# only the mirror's own context and Dockerfile, so a makefile that publishes nothing but a tool mirror
+# (no app `./Dockerfile`) can publish it.
+override define export_head
+$(export_tree); \
+$(call image_block_each,export_contained,;); \
+$(export_build_args)
+endef
+
+# v17: BUILD_ARGS is an ALLOWLIST, because what it hands docker is part of the build. Three rounds of
+# a denylist leaked a new spelling each (`--push=true`, a combined `-qo`, a `type=env` secret with no
+# variable name that buildx then read as a FILE, a `file://` context buildx stats as a local path).
+# Allowed, and nothing else (any other word refuses, named):
+#   --build-arg K=V (a K=V pair: a bare `--build-arg VAR` reads the environment; K not BUILDKIT_*,
+#     which reconfigures the builder, e.g. BUILDKIT_SYNTAX swaps the frontend)
+#   --label K=V   --target T   --progress P   (each also as `--opt=value`)   --pull   --no-cache
+#   --build-context <name>=<src>: a path that resolves inside the commit (relative to this Makefile),
+#     or `docker-image://<ref>@sha256:<digest>`, pinned by digest. Nothing fetched by name or over the
+#     network (https, git, ssh, an unpinned image) is the commit's bytes.
+#   --secret: from the ENVIRONMENT only, read as buildx reads it (CSV fields, keys in any case):
+#     `env=<VAR>`, or `type=env` with `src=<VAR>`; VAR a variable name. Never a file, never an id
+#     standing in for one: inside the commit a file secret is a committed secret, outside it is
+#     working-tree bytes. An environment secret is allowed by design: a secret is a build input, not
+#     image content, unless the Dockerfile writes it into a layer.
+# Not --platform: PLATFORMS is the one home for architectures, because only PLATFORMS' platforms are
+# scanned before the digest is promoted (a `--platform` here added an unscanned image to the index).
+override define export_build_args
+( set -f; set -- $(call sqw,$(BUILD_ARGS)); \
+  bad() { echo "REFUSING: BUILD_ARGS passes $$1, which is not in the image block's BUILD_ARGS allowlist: $$2"; exit 1; }; \
+  dash() { case "$$2" in -*) bad "$$1 $$2" "a value that starts with - is read as another option" ;; esac; }; \
+  while [ $$# -gt 0 ]; do o=$$1; shift; \
+  case "$$o" in \
+    --pull|--no-cache) continue ;; \
+    --*=-*) bad "$$o" "a value that starts with - is read as another option" ;; \
+    --platform|--platform=*) bad "$$o" "set PLATFORMS above the image block instead: only PLATFORMS' platforms are scanned before the image is promoted" ;; \
+    --build-arg=?*) a=$${o#*=} ;; \
+    --build-arg) [ $$# -gt 0 ] || bad "$$o" "it needs K=V"; dash "$$o" "$$1"; a=$$1; shift ;; \
+    --label=?*|--target=?*|--progress=?*) continue ;; \
+    --label|--target|--progress) [ $$# -gt 0 ] || bad "$$o" "it needs a value"; dash "$$o" "$$1"; shift; continue ;; \
+    --build-context|--secret) [ $$# -gt 0 ] || bad "$$o" "it needs a value"; dash "$$o" "$$1"; v=$$1; shift ;; \
+    --push|--push=*|--output|--output=*|-o|-o?*|--load=*) bad "$$o" "it publishes or writes the image before it is scanned; the block pushes after the scan" ;; \
+    --build-context=?*|--secret=?*) v=$${o#*=}; o=$${o%%=*} ;; \
+    *) bad "$$o" "the allowed words are --build-arg K=V --label --target --pull --no-cache --progress, a --build-context in the commit or docker-image://<ref>@sha256:<digest>, and a --secret from the environment (id=<id>,env=<VAR>)" ;; \
+  esac; \
+  case "$$o" in --build-arg*) \
+    case "$$a" in \
+      BUILDKIT_*) bad "--build-arg $$a" "a BUILDKIT_ argument reconfigures the builder itself (BUILDKIT_SYNTAX swaps the frontend)" ;; \
+      [A-Za-z_]*=*) k=$${a%%=*}; case "$$k" in *[!A-Za-z0-9_]*) bad "--build-arg $$a" "the name is [A-Za-z_][A-Za-z0-9_]*" ;; esac; continue ;; \
+      *) bad "--build-arg $$a" "it is K=V: a bare name reads the value from the environment of whoever runs make" ;; \
+    esac ;; \
+  esac; \
+  if [ "$$o" = --secret ]; then \
+    printf '%s\n' "$$v" | awk '{ s = $$0; n = 0; f = ""; q = 0; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (q) { if (c == "\"") { if (substr(s, i + 1, 1) == "\"") { f = f c; i++ } else q = 0 } else f = f c } else if (c == "\"") q = 1; else if (c == ",") { F[++n] = f; f = "" } else f = f c } F[++n] = f; ty = ""; ev = ""; sr = ""; for (k = 1; k <= n; k++) { j = index(F[k], "="); key = tolower(j ? substr(F[k], 1, j - 1) : F[k]); val = j ? substr(F[k], j + 1) : ""; if (key == "type") ty = tolower(val); else if (key == "env") ev = val; else if (key == "src" || key == "source") sr = val } name = "^[A-Za-z_][A-Za-z0-9_]*$$"; if (ev != "") exit !(ev ~ name && (ty == "" || ty == "env")); exit !(ty == "env" && sr ~ name) }' && continue; \
+    bad "--secret $$v" "a secret comes from the environment only, never a file: --secret id=<id>,env=<VARIABLE>"; \
+  fi; \
+  case "$$v" in ?*=*) ;; *) bad "--build-context $$v" "it is <name>=<source>" ;; esac; \
+  p=$${v#*=}; \
+  case "$$p" in \
+    docker-image://*) printf '%s\n' "$$p" | grep -Eq '^docker-image://[^@[:space:]]+@sha256:[0-9a-f]{64}$$' && continue; \
+      bad "--build-context $$v" "an image context is pinned by digest: docker-image://<ref>@sha256:<digest>" ;; \
+    *://*|git@*|github.com/*|target:*) bad "--build-context $$v" "a context is a path in the commit or docker-image://<ref>@sha256:<digest>; a source fetched by name or over the network is not the commit's bytes" ;; \
+  esac; \
+  if [ -e "$$p" ] && r=$$(realpath -- "$$p" 2>/dev/null) && case "$$r/" in "$$root/"*) true ;; *) false ;; esac; then continue; fi; \
+  bad "--build-context $$v" "$$p is not in commit "$(call sq,$(COMMIT))", so docker would build bytes the commit does not hold; give a path inside the repository, relative to this Makefile"; \
+done )
+endef
+
+override define export_contained
+for p in $(call sq,$(call img_context,$(1))) $(call sq,$(call img_dockerfile,$(1))); do \
+  [ -e "$$p" ] && r=$$(realpath -- "$$p" 2>/dev/null) || { echo "REFUSING: $$p is not in commit "$(call sq,$(COMMIT))" (it is what "$(call sq,$(or $(1),the image))" builds from)"; exit 1; }; \
+  case "$$r/" in "$$root/"*) ;; *) echo "REFUSING: $$p resolves to $$r, outside the repository: docker would follow it and build bytes commit "$(call sq,$(COMMIT))" does not hold"; exit 1 ;; esac; \
+done
+endef
+
+# Back to this makefile's directory once every image is built and pushed, and the copy removed.
+override define export_leave
+cd $(call sq,$(CURDIR)); rm -rf "$$ctxdir"; ctxdir=
+endef
+
+# The candidate gate, used by every target that pushes: scan the exact bits just built, mount-only,
+# and refuse the push on any fixable HIGH/CRITICAL (luxaudit >= 0.13.0 in LUXAUDIT_IMAGE or LUXAUDIT).
+# `make audit`'s image leg reads what the registry already holds, so it can only clear AFTER a release;
+# as the gate it deadlocked. This is the gate. (v5)
+# v14: `/repo` is `$(CURDIR)`, this makefile's directory, never `$(PWD)`. luxaudit reads the repo's
+# `.luxaudit.toml` from `/repo`, and `$(PWD)` is the CALLER's shell directory: `make -C <repo> release`
+# run from another repo scanned with THAT repo's `[[ignore]]` list and passed what this one refuses.
+override define scan_candidate
+set -e; ref=$(call sq,$(or $(LUXAUDIT_IMAGE),$(LUXAUDIT))); \
+if [ -z "$$ref" ]; then echo "REFUSING: set LUXAUDIT_IMAGE to the pinned luxaudit; the candidate must be scanned before it is pushed"; exit 2; fi; \
+T=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$T"; [ -z "$${ctxdir:-}" ] || rm -rf "$$ctxdir"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+docker save $(call sq,$(1)) -o "$$T"; chmod 644 "$$T"; \
+docker run --rm -v $(call sq,$(CURDIR)):/repo -v luxaudit-cache:/root/.cache/trivy -v "$$T":/candidate.tar:ro \
+  "$$ref" --image-archive /candidate.tar --image-label $(call sq,$(1))
+endef
+
+# v14: promote a PUSHED image by the digest that was scanned, never by its tag. A tag can move
+# between the scan and the promotion (another push of the same name), and `imagetools create` from the
+# tag would then publish bits nothing scanned. So ONE shell reads the image's digest once, refuses an
+# empty or malformed one, pulls and scans EACH platform by `<repo>@sha256:<digest>`, and creates the
+# immutable tags from that same `<repo>@sha256:<digest>`. Any finding stops it before the promotion.
+#   $(1) the pushed ref  $(2) its repository (no tag)  $(3) the `-t <tag>` list to create
+# `pull --platform` fetches one platform's image (an arm64 image is pulled and saved on an x86 host,
+# never run) and `docker save --platform` (Docker >= 28) writes exactly that one. The local copy is
+# removed before each pull: the classic image store refuses a second platform under one digest.
+# v16: in two halves, so every image is scanned before any is promoted: `promote_pin_scan` pins and
+# scans ($(3) the shell variable holding the digest, `h` when empty), `promote_create` promotes.
+# With more than one image each pins its own digest variable (`h_<name>`) and, once scanned, drops
+# its local copy and its archive (the trap only cleans up after the last).
+#   promote_pin_scan: $(1) the pushed ref  $(2) its repository (no tag)  $(3) the digest variable
+#   promote_create:   $(1) the repository  $(2) the `-t <tag>` list to create  $(3) the digest variable
+override define promote_pin_scan
+set -e; ref=$(call sq,$(or $(LUXAUDIT_IMAGE),$(LUXAUDIT))); \
+if [ -z "$$ref" ]; then echo "REFUSING: set LUXAUDIT_IMAGE to the pinned luxaudit; the image must be scanned before it is promoted"; exit 2; fi; \
+$(or $(3),h)=$$(docker buildx imagetools inspect $(call sq,$(1)) --format '{{.Manifest.Digest.Encoded}}'); \
+case "$$$(or $(3),h)" in ''|*[!0-9a-f]*) echo "REFUSING: could not read the digest of "$(call sq,$(1))"; nothing is promoted"; exit 1 ;; esac; \
+pr=$(call sq,$(2)); T=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$T"; [ -z "$${ctxdir:-}" ] || rm -rf "$$ctxdir"; ( trap - HUP INT TERM; exec docker image rm "$$pr@sha256:$$$(or $(3),h)" ) >/dev/null 2>&1 || true' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+$(foreach p,$(or $(PLATFORM_LIST),host),docker image rm $(call sq,$(2))@sha256:$$$(or $(3),h) >/dev/null 2>&1 || true; docker pull -q $(if $(filter-out host,$(p)),--platform $(call sq,$(p)) )$(call sq,$(2))@sha256:$$$(or $(3),h); docker save $(if $(filter-out host,$(p)),--platform $(call sq,$(p)) )$(call sq,$(2))@sha256:$$$(or $(3),h) -o "$$T"; chmod 644 "$$T"; docker run --rm -v $(call sq,$(CURDIR)):/repo -v luxaudit-cache:/root/.cache/trivy -v "$$T":/candidate.tar:ro "$$ref" --image-archive /candidate.tar --image-label $(call sq,$(1) ($(p))); )$(if $(3),rm -f "$$T"; docker image rm $(call sq,$(2))@sha256:$$$(3) >/dev/null 2>&1 || true; )
+endef
+
+override define promote_create
+docker buildx imagetools create $(foreach t,$(2),-t $(call sq,$(t))) $(call sq,$(1))@sha256:$$$(or $(3),h)
+endef
+# v23: the public copy is a carbon copy (`--prefer-index=false`): buildx otherwise wraps a single image
+# in a new index, another digest than the one prod pins. Arguments as promote_create's.
+override define promote_copy
+docker buildx imagetools create --prefer-index=false $(foreach t,$(2),-t $(call sq,$(t))) $(call sq,$(1))@sha256:$$$(or $(3),h)
+endef
+
+# v11: every build names its output (`--load`). On the fleet's shared builder (`buildx-setup`, driver
+# `docker-container`) a build with no output writes only to the build cache: it warns, exits 0, and
+# the tag the next line scans, pushes or runs does not exist. `--load` is a no-op on the `docker` driver.
+# Every commit's deployable: build, scan, push `:sha-<commit>` (what a dev/demo stack pins) and move the
+# `:dev` alias. NEVER the version tag. v6: v5's `dev-deploy` ran `release`, which pushed `:$(VERSION)`
+# on every run, so the first dev deploy after a version shipped overwrote that RELEASED tag with
+# unreleased code (in one repo, prod's `:2026.09.0` silently became another
+# commit's bits, caught by hand before the next prod pull).
+# v14, PLATFORMS set: the candidate is pushed, its digest pinned, every platform scanned by that digest,
+# then `:sha-<commit>` and the alias both point at that one scanned digest.
+# v14: `:sha-<commit>` is published ONCE. v13 rebuilt and re-pushed it on every run, and no two builds
+# are the same bytes (BUILD_TIMESTAMP, the runtime's package upgrade), so a second `dev-deploy` of one
+# commit replaced the image a running stack pins, and one after a multi-arch publish replaced its
+# scanned index with a single-arch rebuild. Already in the registry, it is deployed as it is.
+# One image ($(1) its name, empty for the one image of IMAGES empty): build + scan, then push.
+override define publish_sha_build
+docker build --load --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_sha,$(1))) $(call sq,$(call img_context,$(1))); \
+$(call scan_candidate,$(call img_sha,$(1)))$(if $(1),; rm -f "$$T")
+endef
+
+override define publish_sha_push
+docker push $(call sq,$(call img_sha,$(1))); \
+docker tag $(call sq,$(call img_sha,$(1))) $(call sq,$(call img_alias,$(1))); docker push $(call sq,$(call img_alias,$(1)))
+endef
+
+override define publish_sha_multi_build
+docker buildx build --platform $(call sq,$(PLATFORMS)) --push --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_candidate,$(1))) $(call sq,$(call img_context,$(1))); \
+$(call promote_pin_scan,$(call img_candidate,$(1)),$(call img_base,$(1)),$(if $(1),h_$(1)))
+endef
+
+override define publish_sha_multi_push
+$(call promote_create,$(call img_base,$(1)),$(call img_sha,$(1)) $(call img_alias,$(1)),$(if $(1),h_$(1)))
+endef
+
+override define publish_sha_single
+$(call publish_sha_build,); \
+$(call publish_sha_push,)
+endef
+
+override define publish_sha_multi
+$(call publish_sha_multi_build,)\
+$(call publish_sha_multi_push,)
+endef
+
+# IMAGES empty: the one image, and already published it is deployed as it is.
+override define publish_sha_one
+if docker manifest inspect $(call sq,$(SHA_IMAGE)) >/dev/null 2>&1; then \
+  echo $(call sq,$(SHA_IMAGE))" is already published: one commit is one image, deployed as it is (not rebuilt)"; \
+  exit 0; \
+fi; \
+out=$$(docker manifest inspect $(call sq,$(SHA_IMAGE)) 2>&1) || case "$$out" in \
+  *[Nn]"o such manifest"*|*"manifest unknown"*) ;; \
+  *) echo "REFUSING: cannot verify "$(call sq,$(SHA_IMAGE))" is unpublished: $$out"; exit 1 ;; \
+esac; \
+$(export_head); \
+$(if $(PLATFORM_LIST),$(publish_sha_multi),$(publish_sha_single)); \
+$(export_leave)
+endef
+
+# v16, IMAGES set: an image whose `:sha-<commit>` is already published is skipped and deployed as it
+# is (a run interrupted between two pushes resumes, never re-pushes). Every other image is built and
+# scanned, and only when every scan has passed is any of them pushed.
+override define publish_sha_todo
+if docker manifest inspect $(call sq,$(call img_sha,$(1))) >/dev/null 2>&1; then \
+  echo $(call sq,$(call img_sha,$(1)))" is already published: one commit is one image, deployed as it is (not rebuilt)"; \
+else \
+  out=$$(docker manifest inspect $(call sq,$(call img_sha,$(1))) 2>&1) || case "$$out" in \
+    *[Nn]"o such manifest"*|*"manifest unknown"*) ;; \
+    *) echo "REFUSING: cannot verify "$(call sq,$(call img_sha,$(1)))" is unpublished: $$out"; exit 1 ;; \
+  esac; \
+  todo="$$todo "$(call sq,$(1)); \
+fi
+endef
+
+override image_block_todo = case " $$todo " in *" "$(call sq,$(1))" "*) $(call $(2),$(1)) ;; esac
+override publish_sha_each_build = $(call image_block_todo,$(1),$(if $(PLATFORM_LIST),publish_sha_multi_build,publish_sha_build))
+override publish_sha_each_push = $(call image_block_todo,$(1),$(if $(PLATFORM_LIST),publish_sha_multi_push,publish_sha_push))
+
+override define publish_sha_images
+todo=; \
+$(call image_block_each,publish_sha_todo,;); \
+if [ -z "$$todo" ]; then echo "every image of sha-"$(call sq,$(COMMIT))" is already published: deployed as they are"; exit 0; fi; \
+$(export_head); \
+$(call image_block_each,publish_sha_each_build,;); \
+$(call image_block_each,publish_sha_each_push,;); \
+$(export_leave)
+endef
+
+# v17: every target that pushes, pins or publishes STARTS with one inline guard, written into its
+# recipe and not in a macro, because a macro is what code elsewhere can redefine (a goal-conditional
+# include, a second `-f`, an untracked GNUmakefile). It uses only make's built-in functions and its
+# own MAKE_COMMAND / MAKEFILE_LIST / MAKECMDGOALS (each origin-checked), and checks the FACT: make's
+# own database (`make -pq` with the same goals, in a clean environment, on the tracked default
+# makefile) defines every name the block sets INSIDE the block's lines (from its marker to its end
+# marker) or the build core's (v18: its marker to its end marker, above the block, same file;
+# each marker and end marker exactly once in the file, a marker only with its version digit:
+# a decoy pair of comment lines above the real core once made the core's range empty), no target- or pattern-specific value of one exists, no registry is re-set for a target the
+# block runs, the recipe make runs is the block's, and make read no makefile the clean evaluation
+# does not. SHELL / .SHELLFLAGS from outside and a tracing `-x` refuse, and BASH_ENV, ENV, SHELLOPTS and BASHOPTS never
+# reach a recipe shell (`unexport`).
+publish-sha: $(if $(PLATFORM_LIST),buildx-setup) ## Build + scan + PUSH this commit as :sha-<commit> (and move the :dev alias) — never the version
+	@$(ib_run_snap)$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(value gh_release_publish),,$(error REFUSING: the image block (v24) publishes its GitHub Release with the gh-release block (gh_release_preflight, gh_release_publish), which this makefile does not define. Paste `luxarch --emit gh-release` directly below the image block))set -e; set -f; $(if $(filter-out default,$(origin MAKE_COMMAND)),echo "REFUSING: MAKE_COMMAND is set from outside the makefile"; exit 1; )$(if $(strip $(MAKEFILES)),echo "REFUSING: MAKEFILES is set so make read makefiles before this one that nobody committed or named: unset it"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )$(if $(filter-out default undefined,$(origin MAKECMDGOALS)),echo "REFUSING: MAKECMDGOALS is set from outside the makefile"; exit 1; )$(if $(filter command% environment%,$(origin SHELL) $(origin .SHELLFLAGS)),echo "REFUSING: SHELL or .SHELLFLAGS comes from the command line or the environment: the recipe would run in another shell"; exit 1; )$(if $(findstring x,$(filter-out --%,$(filter -%,$(.SHELLFLAGS)))),echo "REFUSING: .SHELLFLAGS traces the recipe (-x) and would print every value spliced into it"; exit 1; )\
+	[ -z "$${BASH_ENV:-}$${ENV:-}" ] || { echo "REFUSING: BASH_ENV or ENV is set: a shell startup file ran before this recipe"; exit 1; }; case $$- in *x*) echo "REFUSING: the recipe shell traces its commands (-x) and would print every value spliced into it"; exit 1 ;; esac; \
+	ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; \
+	[ -n "$$ib_dm" ] && git ls-files --error-unmatch -- "$$ib_dm" >/dev/null 2>&1 || { \
+	  echo "REFUSING: this directory's default makefile ($${ib_dm:-none}) is not tracked by git: what make reads first must be committed"; exit 1; }; \
+	ib_ml='$(subst ','\'',$(MAKEFILE_LIST))'; set -- $$ib_ml; \
+	[ "$$(cd "$$(dirname -- "$$1")" && pwd -P)/$$(basename -- "$$1")" = "$$(pwd -P)/$$ib_dm" ] || { \
+	  echo "REFUSING: make read $$1 first and not this directory's default makefile ($$ib_dm): run make without -f"; exit 1; }; \
+	ib_db=$$(env -i PATH="$$PATH" HOME="$$HOME" '$(subst ','\'',$(MAKE_COMMAND))' -pq -f "$$ib_dm" $(foreach g,$(MAKECMDGOALS),'$(subst ','\'',$(g))') 2>&1) || true; \
+	printf '%s\n' "$$ib_db" | grep -q '^# Variables' && ! printf '%s\n' "$$ib_db" | grep -Eq '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' || { \
+	  echo "REFUSING: the image block could not re-read this makefile in a clean environment (env -i, no command-line variables) with these goals. make said: $$(printf '%s\n' "$$ib_db" | grep -E '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' | head -n 3 | tr '\n' ' ')"; exit 1; }; \
+	ib_cml=$$(printf '%s\n' "$$ib_db" | sed -n 's/^MAKEFILE_LIST :*= *//p' | head -n 1); \
+	for ib_x in $$ib_ml; do case " $$ib_cml " in *" $$ib_x "*) ;; *) \
+	  echo "REFUSING: make read $$ib_x and a clean evaluation of $$ib_dm does not (a second -f): run make with the default makefile only"; exit 1 ;; esac; done; \
+	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
+	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
+	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
+	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
+	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
+	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
+	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
+	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
+	$(require_registry); $(require_images)$(require_build_inputs)$(refuse_dirty_tree); $(require_scanner); \
+	$(if $(IMAGE_LIST),$(publish_sha_images),$(publish_sha_one)); \
+	echo "deploy it with:  make dev-deploy   (or: make dev-pin TAG=sha-"$(call sq,$(COMMIT))")"$(ib_unchanged)
+
+# v17: the tag on origin is compared, peeled, with the commit tagged here. v16 checked only that origin
+# HAD the tag: a local tag force-moved to HEAD and not pushed passed every check, the image was built
+# from HEAD, and `gh release create --verify-tag` hung the Release off origin's tag, another commit.
+# Now `git ls-remote origin refs/tags/v<VERSION>^{}` (an annotated tag's commit; a lightweight tag is
+# its own) must equal `v<VERSION>^{commit}` here, which `release` has already required to be HEAD. A
+# standalone `make gh-release` after HEAD moved on compares with the local tag, the released commit.
+
+# v17: origin's `v<VERSION>`, peeled, is the commit tagged here (see the note above). gh-release
+# and release-public both run it: a local tag moved onto another commit must not vouch for a
+# re-pushed `:VERSION` that release-public would copy public.
+override define require_origin_tag
+rt=$$(git ls-remote origin $(call sq,refs/tags/v$(VERSION)) $(call sq,refs/tags/v$(VERSION)^{})) || { \
+  echo "REFUSING: git ls-remote origin failed, so nothing proves v"$(call sq,$(VERSION))" is on origin at the released commit"; exit 1; }; \
+o=$$(printf '%s\n' "$$rt" | awk -v r=$(call sq,refs/tags/v$(VERSION)) '$$2 == r "^{}" { p = $$1 } $$2 == r { t = $$1 } END { print (p != "" ? p : t) }'); \
+[ -n "$$o" ] || { \
+  echo "REFUSING: v"$(call sq,$(VERSION))" is not on origin; the GitHub Release hangs off the pushed tag:"; \
+  echo "    git tag -a v"$(call sq,$(VERSION))" -m v"$(call sq,$(VERSION))" && git push origin v"$(call sq,$(VERSION)); exit 1; }; \
+l=$$(git rev-parse -q --verify $(call sq,refs/tags/v$(VERSION)^{commit}) 2>/dev/null || true); \
+[ -n "$$l" ] || { echo "REFUSING: v"$(call sq,$(VERSION))" is not tagged in this checkout, so nothing says which commit was released (git fetch --tags)"; exit 1; }; \
+[ "$$o" = "$$l" ] || { \
+  echo "REFUSING: origin's v"$(call sq,$(VERSION))" is commit $$o, but here v"$(call sq,$(VERSION))" is $$l, the commit released: the GitHub Release (and release-public's copy) would vouch for a commit that was not released. A released tag is never moved: bump VERSION and release again."; exit 1; }
+endef
+
+# Cut VERSION: the immutable release tag prod pins. Refuses when that version is ALREADY released, in
+# the registry or as a git tag at another commit: a released version is never re-pushed, not even from
+# its own commit (a rebuild is different bytes under a name prod already runs). Bump VERSION instead.
+# v14: a release pushes `:$(VERSION)` and nothing else. v13 also re-pushed `:sha-<commit>` and the
+# `:dev` alias, overwriting the sha a dev stack pins; those are publish-sha's.
+# v14, PLATFORMS set: the same refusals first, then the candidate is pushed to REGISTRY, its digest
+# pinned, every platform scanned by that digest, and `:$(VERSION)` created in RELEASE_REGISTRY from it.
+# v16, IMAGES set: every image's `:$(VERSION)` is refused if published, then every image is built and
+# scanned, and pushed only after the last scan passed (one `set -e` shell): a failing scan of any
+# image pushes none, so a release is refused whole.
+override define release_build
+docker build --load --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_version,$(1))) $(call sq,$(call img_context,$(1))); \
+$(call scan_candidate,$(call img_version,$(1)))$(if $(1),; rm -f "$$T")
+endef
+
+override define release_push
+docker push $(call sq,$(call img_version,$(1)))
+endef
+
+override define release_multi_build
+docker buildx build --platform $(call sq,$(PLATFORMS)) --push --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_candidate,$(1))) $(call sq,$(call img_context,$(1))); \
+$(call promote_pin_scan,$(call img_candidate,$(1)),$(call img_base,$(1)),$(if $(1),h_$(1)))
+endef
+
+override define release_multi_push
+$(call promote_create,$(call img_base,$(1)),$(call img_version,$(1)),$(if $(1),h_$(1)))
+endef
+
+override define release_single
+$(call image_block_each,release_build,;); \
+$(call image_block_each,release_push,;)
+endef
+
+override define release_multi
+$(call image_block_each,release_multi_build)\
+$(call image_block_each,release_multi_push,;)
+endef
+
+# v23: and, with PUBLIC_REGISTRY set, a version already public there: a new private `:$(VERSION)` would
+# name other bits than the public one, and every copy is the released digest.
+override define release_refuse
+$(call refuse_published,$(call img_version,$(1)),Bump VERSION for a new release; deploy this commit to dev with make dev-deploy. If its GitHub Release is missing: make gh-release)$(if $(strip $(PUBLIC_REGISTRY)),; \
+$(call refuse_published,$(call img_public,$(1)),A released version is immutable on the public registry too: bump VERSION.))
+endef
+
+release: $(if $(PLATFORM_LIST),buildx-setup) ## Cut VERSION: build + scan + PUSH :$(VERSION), then the GitHub Release, which `release-public` publishes instead when PUBLIC_REGISTRY is set (refuses an already-released VERSION)
+	@$(ib_run_snap)$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(value gh_release_publish),,$(error REFUSING: the image block (v24) publishes its GitHub Release with the gh-release block (gh_release_preflight, gh_release_publish), which this makefile does not define. Paste `luxarch --emit gh-release` directly below the image block))set -e; set -f; $(if $(filter-out default,$(origin MAKE_COMMAND)),echo "REFUSING: MAKE_COMMAND is set from outside the makefile"; exit 1; )$(if $(strip $(MAKEFILES)),echo "REFUSING: MAKEFILES is set so make read makefiles before this one that nobody committed or named: unset it"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )$(if $(filter-out default undefined,$(origin MAKECMDGOALS)),echo "REFUSING: MAKECMDGOALS is set from outside the makefile"; exit 1; )$(if $(filter command% environment%,$(origin SHELL) $(origin .SHELLFLAGS)),echo "REFUSING: SHELL or .SHELLFLAGS comes from the command line or the environment: the recipe would run in another shell"; exit 1; )$(if $(findstring x,$(filter-out --%,$(filter -%,$(.SHELLFLAGS)))),echo "REFUSING: .SHELLFLAGS traces the recipe (-x) and would print every value spliced into it"; exit 1; )\
+	[ -z "$${BASH_ENV:-}$${ENV:-}" ] || { echo "REFUSING: BASH_ENV or ENV is set: a shell startup file ran before this recipe"; exit 1; }; case $$- in *x*) echo "REFUSING: the recipe shell traces its commands (-x) and would print every value spliced into it"; exit 1 ;; esac; \
+	ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; \
+	[ -n "$$ib_dm" ] && git ls-files --error-unmatch -- "$$ib_dm" >/dev/null 2>&1 || { \
+	  echo "REFUSING: this directory's default makefile ($${ib_dm:-none}) is not tracked by git: what make reads first must be committed"; exit 1; }; \
+	ib_ml='$(subst ','\'',$(MAKEFILE_LIST))'; set -- $$ib_ml; \
+	[ "$$(cd "$$(dirname -- "$$1")" && pwd -P)/$$(basename -- "$$1")" = "$$(pwd -P)/$$ib_dm" ] || { \
+	  echo "REFUSING: make read $$1 first and not this directory's default makefile ($$ib_dm): run make without -f"; exit 1; }; \
+	ib_db=$$(env -i PATH="$$PATH" HOME="$$HOME" '$(subst ','\'',$(MAKE_COMMAND))' -pq -f "$$ib_dm" $(foreach g,$(MAKECMDGOALS),'$(subst ','\'',$(g))') 2>&1) || true; \
+	printf '%s\n' "$$ib_db" | grep -q '^# Variables' && ! printf '%s\n' "$$ib_db" | grep -Eq '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' || { \
+	  echo "REFUSING: the image block could not re-read this makefile in a clean environment (env -i, no command-line variables) with these goals. make said: $$(printf '%s\n' "$$ib_db" | grep -E '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' | head -n 3 | tr '\n' ' ')"; exit 1; }; \
+	ib_cml=$$(printf '%s\n' "$$ib_db" | sed -n 's/^MAKEFILE_LIST :*= *//p' | head -n 1); \
+	for ib_x in $$ib_ml; do case " $$ib_cml " in *" $$ib_x "*) ;; *) \
+	  echo "REFUSING: make read $$ib_x and a clean evaluation of $$ib_dm does not (a second -f): run make with the default makefile only"; exit 1 ;; esac; done; \
+	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
+	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
+	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
+	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
+	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
+	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
+	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
+	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
+	$(require_registry); $(require_images)$(require_build_inputs)$(refuse_dirty_tree); $(require_scanner); \
+	$(call image_block_each,release_refuse,;); \
+	t=$$(git rev-parse -q --verify $(call sq,refs/tags/v$(VERSION))"^{commit}" 2>/dev/null || true); \
+	if [ -n "$$t" ] && [ "$$t" != "$$(git rev-parse HEAD)" ]; then \
+	  echo "REFUSING: v"$(call sq,$(VERSION))" is already tagged at $$t, not HEAD: bump VERSION."; exit 1; \
+	fi; \
+	if [ "$$t" != "$$(git rev-parse HEAD)" ]; then \
+	  echo "REFUSING: v"$(call sq,$(VERSION))" is not tagged at HEAD. Tag and push it first:"; \
+	  echo "    git tag -a v"$(call sq,$(VERSION))" -m v"$(call sq,$(VERSION))" && git push origin v"$(call sq,$(VERSION)); exit 1; \
+	fi; \
+	$(gh_release_preflight); \
+	$(export_head); \
+	$(if $(PLATFORM_LIST),$(release_multi),$(release_single)); \
+	$(export_leave); \
+	$(if $(strip $(PUBLIC_REGISTRY)),echo "The GitHub Release for v"$(call sq,$(VERSION))" follows the public copy: make release-public copies the release to "$(call sq,$(PUBLIC_REGISTRY))" and then publishes it",$(gh_release_publish)); \
+	echo "released "$(call sq,$(call image_block_each,img_version))"; pin prod to TAG="$(call sq,$(VERSION))$(ib_unchanged)
+
+# v14: a PUBLIC copy of the release, for an image other people pull (a public collector on GHCR). Set
+# `PUBLIC_REGISTRY := ghcr.io` above this block and the target exists; unset, there is none. It never
+# builds: it pins the RELEASED `:$(VERSION)` by digest, rescans that digest on every platform (a CVE
+# published since the release stops it) and copies it, so the public image is bit-identical to the
+# one prod pins. Like `release` it refuses a version already public there, and only the registry's
+# own not-found answer reads as unpublished.
+# v17: it refuses a dirty tree, as `release` does. The rescan reads this checkout's `.luxaudit.toml`,
+# and v16 ran it over whatever was uncommitted: an `[[ignore]]` added and never committed cleared the
+# rescan, and the image went public.
+PUBLIC_REGISTRY ?=
+PUBLIC_LATEST ?=
+override PUBLIC_IMAGE := $(PUBLIC_REGISTRY)/$(if $(IMAGE_PRIMARY),$($(IMAGE_PRIMARY)_IMAGE_NAME),$(IMAGE_NAME)):$(VERSION)
+override PUBLIC_LATEST_IMAGE := $(PUBLIC_REGISTRY)/$(if $(IMAGE_PRIMARY),$($(IMAGE_PRIMARY)_IMAGE_NAME),$(IMAGE_NAME)):latest
+
+# v16, IMAGES set: every image's checks first, every rescan next, the copies last.
+# v23: `make release-public PUBLIC_RESUME=1` resumes a copy that stopped part way, image by image: an
+# image whose public `:$(VERSION)` exists must hold the digest just rescanned and only its `:latest`
+# moves; an image whose public `:$(VERSION)` is absent is copied whole. Without it a public
+# `:$(VERSION)` refuses, as always. It is one run's choice on this make's own command line: another
+# origin, a parent make (MAKELEVEL) or an exported MAKEFLAGS naming it refuses. A stated limit: that
+# check reads make's starting environment in /proc, so a resume runs on Linux only.
+override IB_PUBLIC_RESUME = $(and $(filter command line,$(origin PUBLIC_RESUME)),$(filter 1,$(PUBLIC_RESUME)))
+override define public_resume_gate
+$(if $(filter-out undefined,$(origin PUBLIC_RESUME)),$(if $(filter-out command line,$(origin PUBLIC_RESUME)),echo "REFUSING: PUBLIC_RESUME is set in "$(call sq,$(origin PUBLIC_RESUME))": resuming a public copy is a choice for one run on the command line (make release-public PUBLIC_RESUME=1)"; exit 1; ,$(if $(IB_PUBLIC_RESUME),,echo "REFUSING: PUBLIC_RESUME="$(call sq,$(PUBLIC_RESUME))" is not 1"; exit 1; )))$(if $(IB_PUBLIC_RESUME),[ $(call sq,$(MAKELEVEL)) = 0 ] || { \
+  echo "REFUSING: PUBLIC_RESUME came from a parent make (MAKELEVEL "$(call sq,$(MAKELEVEL))"): it is one run's choice on this make's own command line"; exit 1; }; \
+ib_pe=$$(tr '\0' '\n' < /proc/$$PPID/environ) || { echo "REFUSING: PUBLIC_RESUME needs make's starting environment (/proc/$$PPID/environ) to tell this command line from an exported MAKEFLAGS"; exit 1; }; \
+if printf '%s\n' "$$ib_pe" | grep -Eq '^(GNU)?MAKEFLAGS=.*PUBLIC_RESUME'; then echo "REFUSING: PUBLIC_RESUME is in an exported MAKEFLAGS: it is one run's choice on this make's own command line"; exit 1; fi; )
+endef
+
+override define public_seen
+$(or $(if $(1),pv_$(1)),pv)=; \
+if docker manifest inspect $(call sq,$(call img_public,$(1))) >/dev/null 2>&1; then $(or $(if $(1),pv_$(1)),pv)=1; \
+elif out=$$(docker manifest inspect $(call sq,$(call img_public,$(1))) 2>&1); then $(or $(if $(1),pv_$(1)),pv)=1; \
+else case "$$out" in *[Nn]"o such manifest"*|*"manifest unknown"*) ;; \
+  *) echo "REFUSING: cannot verify whether "$(call sq,$(call img_public,$(1)))" is published: $$out"; exit 1 ;; esac; fi
+endef
+
+override define public_refuse
+$(if $(IB_PUBLIC_RESUME),$(call public_seen,$(1)),$(call refuse_published,$(call img_public,$(1)),A released version is immutable: bump VERSION. If it holds the released digest (a copy that stopped before :latest): make release-public PUBLIC_RESUME=1)); \
+docker manifest inspect $(call sq,$(call img_version,$(1))) >/dev/null 2>&1 || { \
+  echo "REFUSING: "$(call sq,$(call img_version,$(1)))" is not released; run make release first (publish only what you released)"; exit 1; }
+endef
+
+# v17: the copy is judged by what the released digest HOLDS, not by this checkout's settings. v16
+# rescanned PLATFORMS' platforms, and `imagetools create` copies the whole index: `PLATFORMS` changed
+# since the release, or empty, left platforms public that nothing rescanned. And nothing tied the
+# digest to the release: a `:$(VERSION)` re-pushed after `make release` went public as it was. Now
+# the platforms are read from the digest itself (each image of an index, attestations aside; a single
+# image, its own), every one is rescanned, and every one must carry an
+# `org.opencontainers.image.revision` label (the canonical `BUILD_COMMIT`, short or full) naming the
+# commit `v$(VERSION)` is tagged at here. A digest with no label, or another commit's, refuses.
+#   $(1) the released ref  $(2) its repository (no tag)  $(3) the digest variable (`h` when empty)
+override define public_pin_scan
+set -e; ref=$(call sq,$(or $(LUXAUDIT_IMAGE),$(LUXAUDIT))); \
+if [ -z "$$ref" ]; then echo "REFUSING: set LUXAUDIT_IMAGE to the pinned luxaudit; the image must be scanned before it is promoted"; exit 2; fi; \
+$(or $(3),h)=$$(docker buildx imagetools inspect $(call sq,$(1)) --format '{{.Manifest.Digest.Encoded}}'); \
+case "$$$(or $(3),h)" in ''|*[!0-9a-f]*) echo "REFUSING: could not read the digest of "$(call sq,$(1))"; nothing is promoted"; exit 1 ;; esac; \
+pr=$(call sq,$(2)); T=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$T"; [ -z "$${ctxdir:-}" ] || rm -rf "$$ctxdir"; ( trap - HUP INT TERM; exec docker image rm "$$pr@sha256:$$$(or $(3),h)" ) >/dev/null 2>&1 || true' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+rev=$$(git rev-parse -q --verify $(call sq,refs/tags/v$(VERSION)^{commit}) 2>/dev/null) || { \
+  echo "REFUSING: v"$(call sq,$(VERSION))" is not tagged in this checkout, so nothing names the commit "$(call sq,$(1))" must be (git fetch --tags)"; exit 1; }; \
+mt=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{.Manifest.MediaType}}') || { echo "REFUSING: could not read what "$(call sq,$(1))" holds; nothing is promoted"; exit 1; }; \
+case "$$mt" in \
+  *index*|*manifest.list*) \
+    plats=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{range .Manifest.Manifests}}{{if index .Annotations "vnd.docker.reference.type"}}{{else if .Platform}}{{.Platform.OS}}/{{.Platform.Architecture}}{{if .Platform.Variant}}/{{.Platform.Variant}}{{end}} {{else}}none {{end}}{{end}}') && \
+    revs=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{range $$p, $$i := .Image}}{{or (index $$i.Config.Labels "org.opencontainers.image.revision") "-"}} {{end}}') ;; \
+  *) \
+    plats=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{.Image.OS}}/{{.Image.Architecture}}{{if .Image.Variant}}/{{.Image.Variant}}{{end}}') && \
+    revs=$$(docker buildx imagetools inspect $(call sq,$(2))@sha256:$$$(or $(3),h) --format '{{or (index .Image.Config.Labels "org.opencontainers.image.revision") "-"}}') ;; \
+esac || { echo "REFUSING: could not read the platforms and labels "$(call sq,$(1))" holds; nothing is promoted"; exit 1; }; \
+case " $$plats " in *" none "*|*" / "*|"  ") echo "REFUSING: "$(call sq,$(1))" holds an image whose platform cannot be read, so it cannot be rescanned; nothing is promoted"; exit 1 ;; esac; \
+[ "$$(echo $$plats | wc -w)" -eq "$$(echo $$revs | wc -w)" ] || { echo "REFUSING: "$(call sq,$(1))" holds $$(echo $$plats | wc -w) image(s) but $$(echo $$revs | wc -w) image config(s): nothing is promoted"; exit 1; }; \
+for x in $$revs; do \
+  case "$$x" in -|*[!0-9a-f]*) echo "REFUSING: an image of "$(call sq,$(1))" carries no org.opencontainers.image.revision label (it reads '$$x'), so nothing proves it is v"$(call sq,$(VERSION))"'s commit $$rev; nothing is promoted. Stamp it from BUILD_COMMIT (--doc FLEET-BUILD-DEPLOY-STANDARD)."; exit 1 ;; esac; \
+  case "$$rev" in "$$x"*) [ $${#x} -ge 7 ] || { echo "REFUSING: an image of "$(call sq,$(1))" names its revision as '$$x', too short to name a commit; nothing is promoted"; exit 1; } ;; \
+    *) echo "REFUSING: an image of "$(call sq,$(1))" was built from commit $$x, but v"$(call sq,$(VERSION))" is tagged at $$rev: the digest at :"$(call sq,$(VERSION))" is not the release; nothing is promoted"; exit 1 ;; esac; \
+done; \
+for p in $$plats; do \
+  docker image rm $(call sq,$(2))@sha256:$$$(or $(3),h) >/dev/null 2>&1 || true; \
+  docker pull -q --platform "$$p" $(call sq,$(2))@sha256:$$$(or $(3),h); \
+  docker save --platform "$$p" $(call sq,$(2))@sha256:$$$(or $(3),h) -o "$$T"; chmod 644 "$$T"; \
+  docker run --rm -v $(call sq,$(CURDIR)):/repo -v luxaudit-cache:/root/.cache/trivy -v "$$T":/candidate.tar:ro "$$ref" --image-archive /candidate.tar --image-label $(call sq,$(1))" ($$p)"; \
+done; \
+$(if $(3),rm -f "$$T"; docker image rm $(call sq,$(2))@sha256:$$$(3) >/dev/null 2>&1 || true; )
+endef
+
+override define public_scan
+$(call public_pin_scan,$(call img_version,$(1)),$(call img_release,$(1)),$(if $(1),h_$(1)))
+endef
+
+# v17: `PUBLIC_LATEST := 1` (empty, the default, is v16's behaviour) also moves the PUBLIC `:latest` to
+# the digest just rescanned and copied, in the same `imagetools create`, so the alias never points at
+# anything the copy did not. It is a human alias on the public registry, as `:dev` is in the private
+# one: nothing of the fleet's pins it. Any other value refuses. It refuses, too, unless VERSION is
+# the NEWEST release: the highest of origin's `v<digits.dots>` tags (`ls-remote --tags`), ordered as
+# versions (SemVer and CalVer both order numerically, field by field), so re-publishing an older
+# version cannot roll `:latest` back. That one publishes with `PUBLIC_LATEST=` on its command line.
+override define public_gate
+$(refuse_dirty_tree); \
+$(require_origin_tag); \
+case $(call sq,$(strip $(PUBLIC_LATEST))) in ''|1) ;; *) echo "REFUSING: PUBLIC_LATEST is empty or 1, not "$(call sq,$(PUBLIC_LATEST)); exit 1 ;; esac; \
+if [ $(call sq,$(strip $(PUBLIC_LATEST))) = 1 ]; then \
+  vt=$$(git ls-remote --tags --refs origin 'refs/tags/v*') || { echo "REFUSING: git ls-remote origin failed, so nothing proves v"$(call sq,$(VERSION))" is the newest release, and :latest is moved only to the newest"; exit 1; }; \
+  top=$$(printf '%s\n' "$$vt" | sed -n 's|^[0-9a-f]*[[:space:]]*refs/tags/v\([0-9][0-9]*\(\.[0-9][0-9]*\)*\)$$|\1|p' | sort -V | tail -n 1); \
+  [ "$$top" = $(call sq,$(VERSION)) ] || { \
+    echo "REFUSING: PUBLIC_LATEST moves :latest only to the newest release, and origin's newest is v$${top:-<none>}, not v"$(call sq,$(VERSION))": publishing an older version must not roll :latest back. Publish it without PUBLIC_LATEST (make release-public PUBLIC_LATEST=)"; exit 1; }; \
+fi
+endef
+
+override img_public_latest = $(if $(1),$(PUBLIC_REGISTRY)/$(call img_name,$(1)):latest,$(PUBLIC_LATEST_IMAGE))
+
+override define public_match
+[ -z "$$$(or $(if $(1),pv_$(1)),pv)" ] || { pd=$$(docker buildx imagetools inspect $(call sq,$(call img_public,$(1))) --format '{{.Manifest.Digest.Encoded}}') || pd=; \
+case "$$pd" in ''|*[!0-9a-f]*) echo "REFUSING: could not read the digest of "$(call sq,$(call img_public,$(1)))"; nothing is promoted"; exit 1 ;; esac; \
+[ "$$pd" = "$$$(or $(if $(1),h_$(1)),h)" ] || { \
+  echo "REFUSING: "$(call sq,$(call img_public,$(1)))" is PUBLISHED at another digest (sha256:$$pd) than the released "$(call sq,$(call img_version,$(1)))" (sha256:$$$(or $(if $(1),h_$(1)),h)): there is no copy to resume, and it is immutable. Bump VERSION."; exit 1; }; }
+endef
+
+override define public_copy
+$(if $(IB_PUBLIC_RESUME),if [ -n "$$$(or $(if $(1),pv_$(1)),pv)" ]; then $(if $(filter 1,$(strip $(PUBLIC_LATEST))),$(call promote_copy,$(call img_release,$(1)),$(call img_public_latest,$(1)),$(if $(1),h_$(1))),echo $(call sq,$(call img_public,$(1)))" already holds the released digest: nothing to copy"); else $(call promote_copy,$(call img_release,$(1)),$(call img_public,$(1)) $(if $(filter 1,$(strip $(PUBLIC_LATEST))),$(call img_public_latest,$(1))),$(if $(1),h_$(1))); fi,$(call promote_copy,$(call img_release,$(1)),$(call img_public,$(1)) $(if $(filter 1,$(strip $(PUBLIC_LATEST))),$(call img_public_latest,$(1))),$(if $(1),h_$(1))))
+endef
+
+override public_said = $(call img_version,$(1)) as $(call img_public,$(1))
+
+ifneq ($(strip $(PUBLIC_REGISTRY)),)
+release-public: ## Copy the RELEASED :$(VERSION) to $(PUBLIC_REGISTRY) by digest after rescanning it (run `make release` first)
+	@$(ib_run_snap)$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(value gh_release_publish),,$(error REFUSING: the image block (v24) publishes its GitHub Release with the gh-release block (gh_release_preflight, gh_release_publish), which this makefile does not define. Paste `luxarch --emit gh-release` directly below the image block))set -e; set -f; $(if $(filter-out default,$(origin MAKE_COMMAND)),echo "REFUSING: MAKE_COMMAND is set from outside the makefile"; exit 1; )$(if $(strip $(MAKEFILES)),echo "REFUSING: MAKEFILES is set so make read makefiles before this one that nobody committed or named: unset it"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )$(if $(filter-out default undefined,$(origin MAKECMDGOALS)),echo "REFUSING: MAKECMDGOALS is set from outside the makefile"; exit 1; )$(if $(filter command% environment%,$(origin SHELL) $(origin .SHELLFLAGS)),echo "REFUSING: SHELL or .SHELLFLAGS comes from the command line or the environment: the recipe would run in another shell"; exit 1; )$(if $(findstring x,$(filter-out --%,$(filter -%,$(.SHELLFLAGS)))),echo "REFUSING: .SHELLFLAGS traces the recipe (-x) and would print every value spliced into it"; exit 1; )\
+	[ -z "$${BASH_ENV:-}$${ENV:-}" ] || { echo "REFUSING: BASH_ENV or ENV is set: a shell startup file ran before this recipe"; exit 1; }; case $$- in *x*) echo "REFUSING: the recipe shell traces its commands (-x) and would print every value spliced into it"; exit 1 ;; esac; \
+	ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; \
+	[ -n "$$ib_dm" ] && git ls-files --error-unmatch -- "$$ib_dm" >/dev/null 2>&1 || { \
+	  echo "REFUSING: this directory's default makefile ($${ib_dm:-none}) is not tracked by git: what make reads first must be committed"; exit 1; }; \
+	ib_ml='$(subst ','\'',$(MAKEFILE_LIST))'; set -- $$ib_ml; \
+	[ "$$(cd "$$(dirname -- "$$1")" && pwd -P)/$$(basename -- "$$1")" = "$$(pwd -P)/$$ib_dm" ] || { \
+	  echo "REFUSING: make read $$1 first and not this directory's default makefile ($$ib_dm): run make without -f"; exit 1; }; \
+	ib_db=$$(env -i PATH="$$PATH" HOME="$$HOME" '$(subst ','\'',$(MAKE_COMMAND))' -pq -f "$$ib_dm" $(foreach g,$(MAKECMDGOALS),'$(subst ','\'',$(g))') 2>&1) || true; \
+	printf '%s\n' "$$ib_db" | grep -q '^# Variables' && ! printf '%s\n' "$$ib_db" | grep -Eq '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' || { \
+	  echo "REFUSING: the image block could not re-read this makefile in a clean environment (env -i, no command-line variables) with these goals. make said: $$(printf '%s\n' "$$ib_db" | grep -E '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' | head -n 3 | tr '\n' ' ')"; exit 1; }; \
+	ib_cml=$$(printf '%s\n' "$$ib_db" | sed -n 's/^MAKEFILE_LIST :*= *//p' | head -n 1); \
+	for ib_x in $$ib_ml; do case " $$ib_cml " in *" $$ib_x "*) ;; *) \
+	  echo "REFUSING: make read $$ib_x and a clean evaluation of $$ib_dm does not (a second -f): run make with the default makefile only"; exit 1 ;; esac; done; \
+	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
+	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
+	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
+	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
+	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
+	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
+	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
+	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
+	$(require_registry); $(require_images)$(require_build_inputs)$(public_gate); $(require_scanner); $(gh_release_preflight); $(public_resume_gate)\
+	$(call image_block_each,public_refuse,;); \
+	$(call image_block_each,public_scan)\
+	$(if $(IB_PUBLIC_RESUME),$(call image_block_each,public_match,;); )\
+	$(call image_block_each,public_copy,;); \
+	$(gh_release_publish); \
+	echo "published "$(call sq,$(call image_block_each,public_said,$(IMAGE_BLOCK_COMMA)))", the same digest"$(ib_unchanged)
+endif
+
+# ── A tool mirror: a pinned upstream tool image, tagged by the UPSTREAM version ──────────────────
+# v17: a repo that runs a third-party tool image (a browser-smoke runner FROM the upstream
+# playwright image, plus the package that drives it) mirrors it into REGISTRY and pins it, so nothing
+# pulls upstream at run time. Its immutable tag is the tool's version, not VERSION (it is rebuilt
+# when the tool is bumped, never per release) and not a commit. v16 had no route for it: `IMAGES`
+# gives every image `:$(VERSION)` and `:sha-<commit>`, and a hand-written publisher is red under
+# repo.image_block_wired. A DECLARED mode, set above the block:
+#   MIRROR_VERSION    := 1.48.0                 one literal, digits and dots: the tag, and the one
+#                                               canonical home of the tool's version
+#   MIRROR_IMAGE_NAME := luxardolabs/playwright
+#   MIRROR_DOCKERFILE := Dockerfile.smoke       (default <context>/Dockerfile.mirror)
+#   MIRROR_BUILD_CONTEXT := .                   (default .)   MIRROR_TARGET (default production)
+# `make publish-mirror` refuses everything `publish-sha` refuses (a dirty tree, a registry from the
+# shell, a value that is shell syntax, BUILD_ARGS outside its allowlist, a context or Dockerfile outside
+# the commit), refuses a mirror tag already published (immutable: bump MIRROR_VERSION), builds from
+# the commit with `--build-arg MIRROR_VERSION=<it>` (so the Dockerfile's `ARG MIRROR_VERSION` and the
+# tag are one value), scans it, and only then pushes `$(REGISTRY)/<name>:<MIRROR_VERSION>`. A stack or
+# a target pins MIRROR_IMAGE. `release` and `publish-sha` never touch it. A stated limit: it is built
+# for this host's architecture (PLATFORMS is the app's).
+MIRROR_VERSION       ?=
+MIRROR_IMAGE_NAME    ?=
+MIRROR_BUILD_CONTEXT ?= .
+MIRROR_DOCKERFILE    ?= $(MIRROR_BUILD_CONTEXT)/Dockerfile.mirror
+MIRROR_TARGET        ?= production
+override MIRROR_IMAGE := $(REGISTRY)/$(MIRROR_IMAGE_NAME):$(MIRROR_VERSION)
+
+override define require_mirror
+$(if $(filter-out file override,$(origin MIRROR_VERSION)),echo "REFUSING: MIRROR_VERSION comes from the shell or the command line and not a makefile: declare it above the image block as one literal (MIRROR_VERSION := 1.48.0)"; exit 1; )\
+printf '%s\n' $(call sq,$(MIRROR_VERSION)) | grep -Eqx '[0-9]+(\.[0-9]+)+' || { \
+  echo "REFUSING: MIRROR_VERSION is the upstream tool's version as one literal of digits and dots (MIRROR_VERSION := 1.48.0), not '"$(call sq,$(MIRROR_VERSION))"'"; exit 1; }; \
+[ -n $(call sq,$(strip $(MIRROR_IMAGE_NAME))) ] || { echo "REFUSING: set MIRROR_IMAGE_NAME above the image block (luxardolabs/<tool>)"; exit 1; }; \
+case $(call sq,$(MIRROR_TARGET)) in ''|*[!A-Za-z0-9_.-]*) echo "REFUSING: MIRROR_TARGET is one stage name ([A-Za-z0-9_.-])"; exit 1 ;; esac; \
+$(if $(filter $(strip $(MIRROR_IMAGE_NAME)),$(IMAGE_NAME) $(foreach i,$(IMAGE_LIST),$($(i)_IMAGE_NAME))),echo "REFUSING: MIRROR_IMAGE_NAME is an app image's name: a mirror is an image of its own"; exit 1; )\
+$(if $(filter MIRROR,$(IMAGE_LIST)),echo "REFUSING: IMAGES lists MIRROR: that prefix is the tool mirror's settings"; exit 1; )\
+[ $(call sq,$(MIRROR_IMAGE)) = $(call sq,$(REGISTRY)/$(MIRROR_IMAGE_NAME):$(MIRROR_VERSION)) ] || { \
+  echo "REFUSING: the MIRROR_* settings are set BELOW the image block (or changed after it), so the mirror ref it computed is not theirs: set them above the block"; exit 1; }
+endef
+
+publish-mirror: ## Build + scan + PUSH the pinned tool mirror :$(MIRROR_VERSION) (the MIRROR_* settings above the block)
+	@$(ib_run_snap)$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(value gh_release_publish),,$(error REFUSING: the image block (v24) publishes its GitHub Release with the gh-release block (gh_release_preflight, gh_release_publish), which this makefile does not define. Paste `luxarch --emit gh-release` directly below the image block))set -e; set -f; $(if $(filter-out default,$(origin MAKE_COMMAND)),echo "REFUSING: MAKE_COMMAND is set from outside the makefile"; exit 1; )$(if $(strip $(MAKEFILES)),echo "REFUSING: MAKEFILES is set so make read makefiles before this one that nobody committed or named: unset it"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )$(if $(filter-out default undefined,$(origin MAKECMDGOALS)),echo "REFUSING: MAKECMDGOALS is set from outside the makefile"; exit 1; )$(if $(filter command% environment%,$(origin SHELL) $(origin .SHELLFLAGS)),echo "REFUSING: SHELL or .SHELLFLAGS comes from the command line or the environment: the recipe would run in another shell"; exit 1; )$(if $(findstring x,$(filter-out --%,$(filter -%,$(.SHELLFLAGS)))),echo "REFUSING: .SHELLFLAGS traces the recipe (-x) and would print every value spliced into it"; exit 1; )\
+	[ -z "$${BASH_ENV:-}$${ENV:-}" ] || { echo "REFUSING: BASH_ENV or ENV is set: a shell startup file ran before this recipe"; exit 1; }; case $$- in *x*) echo "REFUSING: the recipe shell traces its commands (-x) and would print every value spliced into it"; exit 1 ;; esac; \
+	ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; \
+	[ -n "$$ib_dm" ] && git ls-files --error-unmatch -- "$$ib_dm" >/dev/null 2>&1 || { \
+	  echo "REFUSING: this directory's default makefile ($${ib_dm:-none}) is not tracked by git: what make reads first must be committed"; exit 1; }; \
+	ib_ml='$(subst ','\'',$(MAKEFILE_LIST))'; set -- $$ib_ml; \
+	[ "$$(cd "$$(dirname -- "$$1")" && pwd -P)/$$(basename -- "$$1")" = "$$(pwd -P)/$$ib_dm" ] || { \
+	  echo "REFUSING: make read $$1 first and not this directory's default makefile ($$ib_dm): run make without -f"; exit 1; }; \
+	ib_db=$$(env -i PATH="$$PATH" HOME="$$HOME" '$(subst ','\'',$(MAKE_COMMAND))' -pq -f "$$ib_dm" $(foreach g,$(MAKECMDGOALS),'$(subst ','\'',$(g))') 2>&1) || true; \
+	printf '%s\n' "$$ib_db" | grep -q '^# Variables' && ! printf '%s\n' "$$ib_db" | grep -Eq '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' || { \
+	  echo "REFUSING: the image block could not re-read this makefile in a clean environment (env -i, no command-line variables) with these goals. make said: $$(printf '%s\n' "$$ib_db" | grep -E '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' | head -n 3 | tr '\n' ' ')"; exit 1; }; \
+	ib_cml=$$(printf '%s\n' "$$ib_db" | sed -n 's/^MAKEFILE_LIST :*= *//p' | head -n 1); \
+	for ib_x in $$ib_ml; do case " $$ib_cml " in *" $$ib_x "*) ;; *) \
+	  echo "REFUSING: make read $$ib_x and a clean evaluation of $$ib_dm does not (a second -f): run make with the default makefile only"; exit 1 ;; esac; done; \
+	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
+	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
+	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
+	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
+	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
+	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
+	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
+	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
+	$(require_mirror); $(require_registry); $(require_images)$(require_build_inputs)$(refuse_dirty_tree); $(require_scanner); \
+	$(call refuse_published,$(MIRROR_IMAGE),A mirror tag is immutable: bump MIRROR_VERSION to mirror another upstream version.); \
+	$(export_tree); \
+	$(call export_contained,MIRROR); \
+	$(export_build_args); \
+	docker build --load --target $(call sq,$(call img_target,MIRROR)) $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,MIRROR_VERSION=$(MIRROR_VERSION)) -f $(call sq,$(call img_dockerfile,MIRROR)) -t $(call sq,$(MIRROR_IMAGE)) $(call sq,$(call img_context,MIRROR)); \
+	$(call scan_candidate,$(MIRROR_IMAGE)); \
+	docker push $(call sq,$(MIRROR_IMAGE)); \
+	$(export_leave); \
+	echo "mirrored "$(call sq,$(MIRROR_IMAGE))": pin it as MIRROR_IMAGE"$(ib_unchanged)
+
+# ── Point an environment at a build ─────────────────────────────────────────────────────────────
+# Immutable tags move a burden: a NEW tag per build has to actually reach the stack. This block used
+# to end by telling a human to go hand-edit a gitignored file — advice beside a working button, and
+# it is how a dev node ends up still serving last week's sha while everyone believes otherwise.
+#
+# The tag is PERSISTED into .env.<env>, not passed in the deploying shell, because the stack has to
+# come back after a reboot: compose reads `${TAG:?}`, so a tag that lived only in one shell leaves a
+# plain `docker compose up` on that node unable to start the stack at all. Exactly ONE line of that
+# file is rewritten in place; nothing else is read, printed or reordered, because it holds secrets.
+#
+# `.env.prod` takes the same call from whatever `prod-deploy` does over SSH — the pinning is shared,
+# the transport is node-specific and stays in the repo.
+
+TAG ?= sha-$(COMMIT)
+
+# Which compose profiles the dev stack runs. v8: v7 restarted with a bare `up -d`, and in a compose.yml
+# where every service carries `profiles:` (the fleet's one-file model) that selects NO service unless
+# something declares the stack: compose exits 0 and `dev-deploy` reported success over a stack it never
+# restarted. Declare it ONE of two ways (`repo.compose_up_selects_services` checks either):
+#   - COMPOSE_PROFILES=<profiles> in .env.dev, declared in the committed .env.example (leave this empty);
+#   - or set the profiles above this block: `DEV_PROFILES := dev`. A `--profile` REPLACES the
+#     env file's COMPOSE_PROFILES, so list every profile the dev stack needs.
+# A service with no `profiles:` starts either way.
+DEV_PROFILES ?=
+
+# v17: the env file the dev stack runs with, and the one `dev-pin` writes `TAG=` into. v16 hardcoded
+# `.env.dev`, so a repo running a second dev stack (its own profile, env file and credentials) could
+# not deploy or roll it back through the block. One stack needs nothing; another deploys with
+#   make dev-deploy DEV_ENV_FILE=.env.dev-b DEV_PROFILES=dev-b SMOKE_CONTAINERS=<its containers>
+# (`dev-deploy`'s sub-makes inherit the command line, and smoke reads the same file by default).
+DEV_ENV_FILE ?= .env.dev
+
+# v12: `dev-pin` waits for the stack: running, and healthy where a service has a healthcheck. v11 returned when the
+# containers STARTED, so `smoke` hit the proxy before the app listened: every first probe was a 502, and
+# the forged-Host probe "passed" because nothing answered at all. Seconds to wait before failing the deploy:
+DEV_WAIT_TIMEOUT ?= 120
+
+# v23: the compose services recreated when their bind-mounted config changed (dev_recreate below).
+DEV_RECREATE ?=
+
+# v19: where the dev stack runs. `compose` (the default) is the stack above: `dev-pin` writes `TAG=` into
+# DEV_ENV_FILE and restarts compose. `kustomize` is a Kubernetes dev cluster (FLEET-BUILD-DEPLOY-STANDARD,
+# "Kubernetes (kustomize)"): the dev overlay DEV_OVERLAY pins each image the block publishes as
+# `newTag: __TAG__`, and `dev-pin`, after the same checks, renders it AS COMMITTED (`git archive
+# HEAD`, then `kubectl kustomize`), requires every `image:` naming one of those images to be exactly
+# `:__TAG__`, substitutes TAG into the rendered copy (the tracked overlay is never written, so the
+# next build's tree stays clean), refuses any `__X__` placeholder still left, applies it, and waits on
+# each workload it applied, in its namespace (rollout, a Job's completion, a Pod's readiness). v18 had no such lane, so a k3s-deployed repo could not adopt the
+# block at all.
+# v20: DEV_PRE_OVERLAYS are committed kustomizations applied, in order, before DEV_OVERLAY: what must
+# exist or finish before the app rolls out (a Secret, the migration Job, cluster-scoped config). Each
+# is rendered from HEAD with the same checks (an image the block publishes runs only at `:__TAG__`; no
+# `__X__` placeholder left), every overlay renders and passes them before any is applied, and each is
+# applied and waited on before the next: a Job that does not complete prints its logs and stops the
+# deploy before the app's rollout. DEV_KUSTOMIZE renders on this machine; DEV_KUBECTL talks to the
+# cluster and reads every manifest on its stdin, so it can be a kubectl on another host
+# (`DEV_KUBECTL := ssh <node> kubectl`), or a local one with `--context <ctx>`.
+# v21: `DEV_DEPLOY := none` declares that this makefile deploys no dev stack: it publishes a tool
+# mirror only (`publish-mirror`), as a makefile for an embedded toolchain does. `dev-deploy` and
+# `dev-pin` then refuse and run nothing, so there is no deploy to probe (`repo.stack_smoke_wired`) and
+# no `compose up` to judge (`repo.compose_up_selects_services`).
+DEV_DEPLOY ?= compose
+override IB_NO_STACK := DEV_DEPLOY is none: this makefile deploys no dev stack (it publishes a tool mirror only: make publish-mirror)
+DEV_OVERLAY ?= k8s/overlays/dev
+DEV_PRE_OVERLAYS ?=
+# v21: the overlays applied SERVER-SIDE, under DEV_FIELD_MANAGER as the owner of their fields
+# (`apply --server-side --field-manager=<it> --force-conflicts`): cluster-scoped config another
+# controller also writes (a k3s HelmChartConfig in kube-system, a storage operator's CRs), which the
+# repo takes over and records itself as owning. Each must be one of DEV_PRE_OVERLAYS or DEV_OVERLAY;
+# every other overlay is applied client-side, as before.
+DEV_SERVER_SIDE ?=
+DEV_FIELD_MANAGER ?=
+DEV_KUSTOMIZE ?= kubectl kustomize
+DEV_KUBECTL ?= kubectl
+
+# v15: a file with more than one `TAG=` line refuses. v14 rewrote the first, and compose reads the
+# LAST, so the stack stayed on the old version under a pin that reported success.
+# v14: one awk pass writes the file, and the rewrite is refused unless every line but `TAG=` is
+# byte-for-byte what it was. v13 appended with `printf >>` after a `cp`, so a file whose last line had
+# no newline came out as `SECRET_KEY=abcTAG=sha-…`: a corrupted secret and no TAG, past a line-count
+# check the extra newline satisfied. awk ends every line it prints.
+# v17: the pin is judged by what COMPOSE resolves from the rewritten file, before it is written. v16
+# checked only that the text `TAG=<t>` landed, and compose reads the file another way: an
+# `export TAG=` line (compose ignores the `export`) was not seen, so a second `TAG=` was appended
+# below it; a `TAG=` BELOW a line that builds the image from `${TAG}` (`APP_IMAGE=…:${TAG}`) leaves
+# that line empty; and with no `TAG=` line the appended one lands below every use. Each reported
+# success while a reboot, or a plain `docker compose up`, ran the old tag or an invalid `…:` ref (the
+# deploy itself looked fine: the deploying shell had TAG exported). Now `export TAG=` and `TAG = …`
+# are TAG lines, rewritten in place as `TAG=<t>`, and the rewritten copy is handed to `config
+# --images` in an EMPTY environment (PATH, HOME and docker's own DOCKER_HOST / DOCKER_CONFIG /
+# DOCKER_CONTEXT only), because a reboot has no shell: make exports every command-line variable, so
+# `make dev-pin TAG=… REGISTRY=…` would otherwise resolve a `${REGISTRY}` the file does not hold.
+# Nothing is written unless, of the images resolved, every one in a checked repository runs `:<t>`
+# (a second service pinned by `${WORKER_TAG:-sha-old}` would run old bytes beside new) and at least
+# one does. A checked image the stack does not run at all (a profile this stack leaves out) is fine.
+# The stack is judged BY RESOLUTION: compose resolves the whole model (`config`) twice from the
+# rewritten file, once in this deploy's own environment (what `up` runs now) and once as a reboot
+# would (an empty environment: PATH, HOME and docker's own variables), and the two must be the SAME,
+# byte for byte, but for `x-*` extension keys (at the top level, and directly under a service,
+# network, volume, secret or config definition, where compose treats them as extensions; their
+# anchored content shows where it is used) and a service's `build:` section (the image is built
+# already, so a build argument cannot change what a reboot runs), unless that service's
+# `pull_policy` is `build`: then `up` rebuilds, and its build arguments are compared too. A stated
+# limit: with `pull_policy: missing` and the image absent locally while the registry is unreachable,
+# `up` falls back to building, and those build arguments are not compared.
+# Order counts: swapped `ports:` or reversed `command:` items differ. A difference refuses the pin,
+# and the refusal prints nothing taken from the resolved model or from compose's messages (both carry
+# values): only the NAMES of variables this deploy sets non-empty that the file does not, from
+# `config --variables`, the file, and the pass-through `environment:` entries. A top-level secret or
+# config read from the `environment:` resolves to its variable's name in the model, so compose is
+# asked for those variables themselves, through a probe file holding one inert service
+# (`profiles: [never]`, its own project name, so no `up` and no `--images` ever sees it): each must
+# resolve non-empty after a reboot and the same as now. The verdict is the whole probe output, byte for
+# byte (a PEM's later lines, a long value compose folds over several lines, all count); the variables
+# are then compared one whole value at a time only to name the ones that differ. A name
+# compose cannot interpolate (`MY.SECRET`, `1PW`) refuses: rename it to a plain identifier. When a resolution fails the refusal says which, and how to see why.
+# prod-deploy judges only the node's own model: the node has no deploying shell.
+#   $(1) the env file  $(2) the tag  $(3) the compose command, without --env-file (default
+#   `docker compose`)  $(4) the image REPOSITORIES the pin checked, no tag (default: any image at `:<t>`)
+#   $(5) optional: the directory standing in for the node, where the rewritten file is also written as
+#   `.env`, because that is where the node holds it (a service's `env_file: .env` reads it there)
+override define pin_env_tag
+umask 077; f=$(call sq,$(1)); t=$(call sq,$(2)); \
+[ -f "$$f" ] || { echo "$$f is missing — copy .env.example and fill it in first"; exit 1; }; \
+n=$$(grep -cE '^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*=' "$$f" || true); \
+[ "$$n" -le 1 ] || { echo "refusing: $$f has more than one TAG= line ($$n; a line of a multi-line quoted value that starts with TAG= counts too), and compose reads the last: keep one (nothing written)"; exit 1; }; \
+tmp=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$tmp" "$$tmp.err" "$$tmp.now" "$$tmp.boot" "$$tmp.a" "$$tmp.b" "$$tmp.probe.yml" "$$tmp.pb" "$$tmp.pn" "$$tmp.vb" "$$tmp.vn"; [ -z "$${pindir:-}" ] || rm -rf "$$pindir"; [ -z "$${rf:-}" ] || rm -f "$$rf"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+awk -v t="$$t" '/^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*=/ && !d {print "TAG=" t; d=1; next} {print} END {if (!d) print "TAG=" t}' "$$f" > "$$tmp"; \
+[ -s "$$tmp" ] || { echo "refusing to write an empty $$f"; exit 1; }; \
+[ "$$(grep -vE '^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*=' "$$f")" = "$$(grep -vE '^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*=' "$$tmp")" ] || \
+  { echo "refusing: rewriting $$f would change a line other than TAG= (nothing written)"; exit 1; }; \
+grep -qxF "TAG=$$t" "$$tmp" || { echo "refusing: TAG=$$t did not land on a line of its own in $$f"; exit 1; }; \
+pin_resolve() { env -i PATH="$$PATH" HOME="$$HOME" $${DOCKER_HOST:+DOCKER_HOST="$$DOCKER_HOST"} $${DOCKER_CONFIG:+DOCKER_CONFIG="$$DOCKER_CONFIG"} $${DOCKER_CONTEXT:+DOCKER_CONTEXT="$$DOCKER_CONTEXT"} \
+  docker compose $${nd:+-f "$$nd/compose.yml"} $(call sqw,$(3)) --env-file "$$tmp" config "$$@"; }; \
+$(if $(strip $(5)),nd=$$pindir; cat "$$tmp" > "$$nd/.env",nd=); \
+pin_unset_names() { sed -n -e 's/.*required variable \([A-Za-z_][A-Za-z0-9_]*\) is missing.*/\1/p' -e 's/.*The \\*"\([A-Za-z_][A-Za-z0-9_]*\)\\*" variable is not set.*/\1/p' "$$tmp.err" | sort -u; }; \
+pin_unset() { \
+  u=$$(pin_unset_names | tr '\n' ' '); \
+  [ -z "$$u" ] || echo "Not set by $$f: $${u% }. A reboot resolves the stack from $$f alone, so a variable the Makefile exports or your shell sets is not there: define it in $$f (and a placeholder in .env.example)."; }; \
+imgs=$$(pin_resolve --images 2>"$$tmp.err") || { \
+  echo "refusing: $(if $(strip $(5)),the node's,the reboot's) resolution failed: compose cannot resolve the stack from $$f with TAG=$$t and nothing else (no shell variables; for prod-deploy, only what the node holds: compose.yml and this file as .env) (nothing written). Run: env -i PATH=\"\$$PATH\" HOME=\"\$$HOME\" docker compose $(if $(strip $(5)),-f compose.yml )--env-file "$$f" config, to see why (the reboot's environment; not printed here: compose's messages carry values)."; \
+  pin_unset; exit 1; }; \
+want=$(call sq,$(strip $(4))); \
+if [ -n "$$want" ]; then \
+  why=$$(printf '%s\n' "$$imgs" | awk -v repos="$$want" -v t="$$t" 'BEGIN { n = split(repos, R, " ") } { ref = $$0; dig = index(ref, "@"); if (dig) ref = substr(ref, 1, dig - 1); last = ref; sub(/.*\//, "", last); j = index(last, ":"); repo = ref; tag = ""; if (j) { tag = substr(last, j + 1); repo = substr(ref, 1, length(ref) - length(last) + j - 1) } for (k = 1; k <= n; k++) if (repo == R[k]) { seen = 1; if (dig || tag != t) { bad = bad " " $$0; if (!dig && tag == "") empty = 1 } } } END { if (!seen) { print "none"; exit 1 } if (bad != "") { print (empty ? "empty" : "other") bad; exit 1 } }') || true; \
+else \
+  why=; printf '%s\n' "$$imgs" | awk -v s=":$$t" 'length($$0) > length(s) && substr($$0, length($$0) - length(s) + 1) == s {f=1} END {exit !f}' || why=none; \
+fi; \
+if [ -n "$$why" ]; then \
+  case "$$why" in \
+    none) echo "refusing: with TAG=$$t in $$f, compose runs no image of $${want:-any repository} at :$$t (nothing written). It resolves:" ;; \
+    *) echo "refusing: with TAG=$$t in $$f, compose would run $${why#* } (nothing written). It resolves:" ;; \
+  esac; \
+  printf '%s\n' "$$imgs" | sed 's/^/    /'; \
+  case "$$why" in \
+    empty*) echo "An image's tag is empty: a TAG= line must come before any line in $$f that uses \$${TAG}." ;; \
+    other*) echo "Every service that runs a pinned image must take its tag from TAG (not a default or another variable)." ;; \
+    *) echo "Name the pinned image with \$${TAG}, in compose.yml or above it in $$f, and set nothing it needs only in your shell." ;; \
+  esac; pin_unset; exit 1; \
+fi; \
+pin_resolve > "$$tmp.boot" 2>/dev/null || { \
+  echo "refusing: $(if $(strip $(5)),the node's,the reboot's) resolution failed: compose cannot resolve the stack from $$f, from the file alone (nothing written). Run: env -i PATH=\"\$$PATH\" HOME=\"\$$HOME\" docker compose $(if $(strip $(5)),-f compose.yml )--env-file "$$f" config, to see why (the reboot's environment; not printed here: compose's messages carry values)."; exit 1; }; \
+need=$$(awk '/^(secrets|configs):/ { top = 1; next } /^[^ ]/ { top = 0 } top && /^    environment: / { v = substr($$0, 18); gsub(/^["\047]|["\047]$$/, "", v); print v }' "$$tmp.boot" | sort -u); \
+odd=$$(printf '%s\n' "$$need" | grep -vxE '[A-Za-z_][A-Za-z0-9_]*' | grep -v '^$$' | tr '\n' ' ' || true); \
+[ -z "$$odd" ] || { \
+  echo "refusing: compose.yml's secrets or configs read the environment variable(s) $${odd% }, which compose cannot interpolate, so the image block cannot prove they resolve after a reboot (nothing written). Rename each to a plain identifier ([A-Za-z_][A-Za-z0-9_]*)."; exit 1; }; \
+if [ -n "$$need" ]; then \
+  { echo 'services:'; echo '  luxarch-pin-probe:'; echo '    image: scratch'; echo '    profiles: [never]'; echo '    environment:'; \
+    i=0; for v in $$need; do printf '      PIN_%s: $${%s}\n' "$$i" "$$v"; i=$$((i + 1)); done; } > "$$tmp.probe.yml"; \
+  pin_probe() { docker compose -p luxarch-pin-probe -f "$$tmp.probe.yml" --profile never --env-file "$$tmp" config; }; \
+  pin_values() { awk '/^      PIN_[0-9]+:/ { k = $$1; sub(/:$$/, "", k); v = $$0; sub(/^[^:]*:[ ]?/, "", v); V[k] = v; cur = k; next } cur != "" && /^       / { V[cur] = V[cur] "\034" $$0; next } { cur = "" } END { for (k in V) print k "\t" V[k] }' "$$1" | sort; }; \
+  pin_name() { i=0; for v in $$need; do [ "PIN_$$i" = "$$1" ] && printf '%s ' "$$v"; i=$$((i + 1)); done; }; \
+  env -i PATH="$$PATH" HOME="$$HOME" $${DOCKER_HOST:+DOCKER_HOST="$$DOCKER_HOST"} $${DOCKER_CONFIG:+DOCKER_CONFIG="$$DOCKER_CONFIG"} $${DOCKER_CONTEXT:+DOCKER_CONTEXT="$$DOCKER_CONTEXT"} \
+    docker compose -p luxarch-pin-probe -f "$$tmp.probe.yml" --profile never --env-file "$$tmp" config > "$$tmp.pb" 2>/dev/null || { \
+    echo "refusing: $(if $(strip $(5)),the node's,the reboot's) resolution of the variables compose.yml's secrets and configs read failed (nothing written). Run: env -i PATH=\"\$$PATH\" HOME=\"\$$HOME\" docker compose $(if $(strip $(5)),-f compose.yml )--env-file "$$f" config, to see why (the reboot's environment; not printed here: compose's messages carry values)."; exit 1; }; \
+  pin_values "$$tmp.pb" > "$$tmp.vb"; \
+  empty=; for k in $$(awk -F '\t' '$$2 == "" || $$2 == "\"\"" || $$2 == "null" { print $$1 }' "$$tmp.vb"); do empty="$$empty$$(pin_name "$$k")"; done; \
+  [ -z "$$empty" ] || { \
+    echo "refusing: compose.yml's secrets or configs read $${empty% } from the environment, and after a reboot compose resolves them empty from $$f, so the stack cannot start (nothing written). Define them in $$f."; exit 1; }; \
+  if [ -z "$$nd" ]; then \
+    pin_probe > "$$tmp.pn" 2>/dev/null || { \
+      echo "refusing: this deploy's resolution of the variables compose.yml's secrets and configs read failed (nothing written). Run: docker compose --env-file "$$f" config, to see why (not printed here: compose's messages carry values)."; exit 1; }; \
+    pin_values "$$tmp.pn" > "$$tmp.vn"; \
+    diffn=; if ! cmp -s "$$tmp.pn" "$$tmp.pb"; then \
+      for k in $$(comm -3 "$$tmp.vn" "$$tmp.vb" | awk -F '\t' '{ print ($$1 == "" ? $$2 : $$1) }' | grep -E '^PIN_[0-9]+$$' | sort -u); do diffn="$$diffn$$(pin_name "$$k")"; done; \
+      [ -n "$$diffn" ] || diffn="$$(echo $$need) "; \
+    fi; \
+    [ -z "$$diffn" ] || { \
+      echo "refusing: with TAG=$$t in $$f, the secret or config variable(s) $${diffn% } resolve differently after a reboot, from $$f alone (nothing written). Set each in $$f to the value this deploy uses."; exit 1; }; \
+  fi; \
+fi; \
+if [ -z "$$nd" ]; then \
+  docker compose $(call sqw,$(3)) --env-file "$$tmp" config > "$$tmp.now" 2>/dev/null || { \
+    echo "refusing: this deploy's resolution failed: compose cannot resolve the stack from $$f in this deploy's own environment (nothing written). Run: docker compose --env-file "$$f" config, to see why (not printed here: compose's messages carry values)."; exit 1; }; \
+  pin_strip() { awk 'function ind(l) { return match(l, /[^ ]/) ? RSTART - 1 : length(l) } NR == FNR { i = ind($$0); if (i == 0) top = $$0; else if (i == 2) def = $$0; else if (i == 4 && top == "services:" && $$0 == "    pull_policy: build") keep[def] = 1; next } { i = ind($$0); if (skip && i > sind) next; skip = 0; if (i == 0) top = $$0; if (i == 2) def = $$0; line = substr($$0, i + 1); if ((i == 0 && line ~ /^x-/) || (i == 4 && top ~ /^(services|networks|volumes|secrets|configs):$$/ && line ~ /^x-/) || (i == 4 && top == "services:" && line ~ /^build:/ && !keep[def])) { skip = 1; sind = i; next } print }' "$$1" "$$1"; }; \
+  pin_strip "$$tmp.now" > "$$tmp.a"; pin_strip "$$tmp.boot" > "$$tmp.b"; \
+  if ! cmp -s "$$tmp.a" "$$tmp.b"; then \
+    names=$$( { pin_resolve --variables 2>/dev/null | awk 'NR > 1 { print $$1 }'; \
+      awk '/^    environment:$$/ { e = 1; next } e && /^      [A-Za-z_][A-Za-z0-9_]*:/ { k = $$1; sub(/:$$/, "", k); print k; next } { e = 0 }' "$$tmp.boot"; grep -oE '\$$\{?[A-Za-z_][A-Za-z0-9_]*' "$$tmp" | sed 's/^\$$[{]*//'; } | sort -u | \
+      while read -r v; do if [ -n "$$(printenv "$$v")" ] && ! grep -qE "^[[:space:]]*(export[[:space:]]+)?$$v[[:space:]]*=" "$$tmp"; then printf '%s ' "$$v"; fi; done); \
+    rm -f "$$tmp.now" "$$tmp.boot" "$$tmp.a" "$$tmp.b"; \
+    echo "refusing: with TAG=$$t in $$f, the resolved stack differs after a reboot (nothing written)."; \
+    if [ -n "$$names" ]; then echo "Set by this deploy and not by $$f: $${names% }."; fi; \
+    echo "A variable this deploy sets (a Makefile export, your shell) that $$f does not, or sets differently, changes the stack at the next reboot: define it in $$f (and a placeholder in .env.example)."; exit 1; \
+  fi; \
+fi; \
+rm -f "$$tmp.now" "$$tmp.boot" "$$tmp.a" "$$tmp.b" "$$tmp.probe.yml" "$$tmp.pb" "$$tmp.pn" "$$tmp.vb" "$$tmp.vn"; \
+rm -f "$$tmp.err"; cat "$$tmp" > "$$f"; \
+echo "$$f: TAG=$$t"
+endef
+
+# v22: `dev-deploy` and `dev-pin` run from the main checkout. compose takes a bind mount's source from
+# the directory it runs in, so a stack deployed from a linked worktree (an agent's
+# `<repo parent>/.worktrees/<repo>/<KEY>`) mounts that worktree's files and `dev-pin` writes `TAG=` into its copy of
+# the env file; landing the worktree then removes them under the running stack. Deploy from the main
+# checkout, after landing. `DEV_DEPLOY_FROM_WORKTREE=1` on the command line or in the environment
+# deploys from a worktree anyway; set in a makefile, or to anything but `1`, it refuses. git is asked
+# with the variables that point it at a repository (GIT_DIR, GIT_WORK_TREE, …) unset, so one set
+# elsewhere cannot make a worktree read as the main checkout, and so is each superproject this
+# checkout is a submodule of: a submodule checked out inside a linked worktree is in that worktree.
+# A stated limit: a makefile is trusted code, and a recipe of its own that runs
+# `$(MAKE) dev-pin DEV_DEPLOY_FROM_WORKTREE=1` passes the value as a command line.
+override define require_main_checkout
+case $(call sq,$(origin DEV_DEPLOY_FROM_WORKTREE)) in \
+  undefined) \
+    ib_git() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES git "$$@"; }; \
+    ib_wd=$(call sq,$(CURDIR)); ib_n=0; \
+    while :; do \
+      ib_top=$$(cd "$$ib_wd" && ib_git rev-parse --show-toplevel 2>/dev/null) && \
+      ib_gd=$$(cd "$$ib_top" && ib_git rev-parse --git-dir 2>/dev/null) && ib_gc=$$(cd "$$ib_top" && ib_git rev-parse --git-common-dir 2>/dev/null) && \
+      ib_gd=$$(cd "$$ib_top" && cd "$$ib_gd" && pwd -P) && ib_gc=$$(cd "$$ib_top" && cd "$$ib_gc" && pwd -P) || { \
+        echo "REFUSING: git cannot say whether "$(call sq,$(CURDIR))" is the main checkout or a linked worktree, so nothing shows what the dev stack would mount"; exit 1; }; \
+      [ "$$ib_gd" = "$$ib_gc" ] || { \
+        echo "REFUSING: "$(call sq,$(CURDIR))" is in a linked worktree ($$ib_top, git dir $$ib_gd), not the main checkout: a stack deployed from here mounts this worktree's files, and landing it removes them under the running stack. Land, then deploy from the main checkout ($${ib_gc%/.git}). To deploy from here anyway: DEV_DEPLOY_FROM_WORKTREE=1 on the command line"; exit 1; }; \
+      ib_sp=$$(cd "$$ib_top" && ib_git rev-parse --show-superproject-working-tree 2>/dev/null) || ib_sp=; \
+      ib_n=$$((ib_n + 1)); [ -n "$$ib_sp" ] && [ "$$ib_n" -lt 16 ] || break; ib_wd=$$ib_sp; \
+    done ;; \
+  'command line'|environment) \
+    [ $(call sq,$(value DEV_DEPLOY_FROM_WORKTREE)) = 1 ] || { \
+      echo "REFUSING: DEV_DEPLOY_FROM_WORKTREE="$(call sq,$(value DEV_DEPLOY_FROM_WORKTREE))" is not 1, the one value that deploys from a linked worktree"; exit 1; } ;; \
+  *) echo "REFUSING: DEV_DEPLOY_FROM_WORKTREE is set in a makefile ("$(call sq,$(origin DEV_DEPLOY_FROM_WORKTREE))"): deploying from a linked worktree is a choice for one run, on the command line, never a setting"; exit 1 ;; \
+esac
+endef
+
+# v10: a deploy ends by probing what it deployed (`luxarch --emit smoke`, pasted below this block). A
+# deploy that restarted the stack is not one that works: the suite runs in-process and cannot see the
+# proxy, the server, the production image or a standalone entry point.
+dev-deploy: ## Build+push THIS commit (:sha-…, never the version), pin $(DEV_ENV_FILE) to it, restart the dev stack, smoke it
+	@$(if $(filter none,$(DEV_DEPLOY)),:,$(require_main_checkout))
+	@$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(filter none,$(DEV_DEPLOY)),echo "REFUSING: "$(call sq,$(IB_NO_STACK)); exit 1,$(MAKE) --no-print-directory publish-sha)
+	@$(if $(filter none,$(DEV_DEPLOY)),:,$(MAKE) --no-print-directory dev-pin TAG=sha-$(call sq,$(COMMIT)))
+	@$(if $(filter none,$(DEV_DEPLOY)),:,$(MAKE) --no-print-directory smoke)
+
+# The rollback path, and the only one that does not build: name a tag you already published.
+# The registry is checked FIRST because the alternative is the outage above — a stack pinned to a
+# name the registry never held, discovered at the next restart when there was nothing to re-pull.
+# v16: every image is checked before the one shared `TAG=` is written, once.
+override define dev_pin_check
+docker manifest inspect $(call sq,$(call img_base,$(1)):$(TAG)) >/dev/null 2>&1 || \
+  { echo $(call sq,$(call img_base,$(1)):$(TAG))" is not in the registry — publish it before pinning a stack to it"; exit 1; }
+endef
+
+# v17: DEV_ENV_FILE reaches the shell as one word, so it must be one plain path (a space would pin
+# one file and start the stack from another, or from none).
+override define require_dev_deploy
+case $(call sq,$(DEV_DEPLOY)) in compose) ;; \
+  kustomize) $(if $(strip $(DEV_RECREATE)),echo "REFUSING: DEV_RECREATE recreates services of the compose dev lane: under kustomize a changed config ships in the overlay it renders"; exit 1) ;; \
+  none) echo "REFUSING: "$(call sq,$(IB_NO_STACK)); exit 1 ;; \
+  *) echo "REFUSING: DEV_DEPLOY must be compose, kustomize or none, not "$(call sq,$(DEV_DEPLOY)); exit 1 ;; esac
+endef
+
+# v19: each image the block publishes runs, in the rendered dev overlay, as exactly
+# `<registry>/<name>:__TAG__` wherever an `image:` names it: never a digest (`@sha256:…`, which the
+# kubelet pulls instead of the tag), no tag (`:latest`), a suffixed tag, or another tag; and at least
+# one `image:` does. Only `image:` values are read (a pin in an annotation runs nothing), and a name is
+# the whole value up to its digest (`@`) and its tag (the last `:` after the last `/`; a registry's
+# `:<port>` is part of the name), so another registry's `x<registry>/<name>` is not this image. The
+# "at least one" holds for DEV_OVERLAY (`$$km` set); a pre-overlay may run none of them (a Secret).
+override define dev_kustomize_image
+kv=$$(awk -v b=$(call sq,$(call img_base,$(1))) '/^[ \t]*(- )?image:[ \t]/ { v = $$0; sub(/^[ \t]*(- )?image:[ \t]*/, "", v); sub(/[ \t]+$$/, "", v); gsub(/^["\047]|["\047]$$/, "", v); n = v; sub(/@.*/, "", n); if (match(n, /:[^\/]*$$/)) n = substr(n, 1, RSTART - 1); if (n != b) next; if (v == b ":__TAG__") ok = 1; else bad = bad " " v } END { if (bad != "") print "BAD" bad; else if (!ok) print "NONE" }' "$$kr"); \
+case "$$kv" in NONE) [ -z "$$km" ] || { \
+  echo "REFUSING: the rendered dev overlay $$ov runs no container at "$(call sq,$(call img_base,$(1)))":__TAG__ (pin it with images: - name: … newTag: __TAG__): the tag dev-pin pins must be the one that runs"; exit 1; } ;; \
+BAD*) echo "REFUSING: the rendered dev overlay $$ov also runs "$(call sq,$(call img_base,$(1)))" as:$${kv#BAD} (only :__TAG__, exactly, is the pin: not a digest, no tag, nor another tag)"; exit 1 ;; esac
+endef
+
+# v19: what is applied is the COMMIT: the overlay is rendered from `git archive HEAD` (its bases too),
+# so an edited or untracked file in the working tree never reaches the cluster. The workloads waited
+# on are read from the render with their namespace: `rollout status` for a Deployment, StatefulSet or
+# DaemonSet, completion for a Job, Ready for a Pod (a CronJob runs on its schedule, not at deploy).
+# v20: every overlay (DEV_PRE_OVERLAYS in order, then DEV_OVERLAY) is rendered and checked before any
+# is applied, so a bad app overlay never leaves a migration run against the cluster; then each is
+# applied and its workloads waited on before the next is applied. A Job's template cannot change once
+# the Job exists, so each Job an overlay holds is deleted just before that overlay is applied: the
+# next deploy runs the migration again at its own TAG, and a retry re-runs a Job that failed. A Job
+# that does not complete prints its logs. Every manifest reaches DEV_KUBECTL on its stdin
+# (`apply -f -`), never as a local path. Each overlay is spelled one way (no `./`, `//` or trailing
+# `/`), so no overlay is applied twice under two spellings.
+override define dev_kustomize
+kd=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$kd"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+mkdir "$$kd/src" && git archive --format=tar HEAD | tar -x -C "$$kd/src" || { echo "REFUSING: could not export HEAD to render the dev overlays from"; exit 1; }; \
+kn=0; kall=; for ov in $(call sqw,$(DEV_PRE_OVERLAYS)) $(call sq,$(DEV_OVERLAY)); do \
+  case "$$ov" in ''|-*|/*|*..*|*[!A-Za-z0-9._/-]*|.|./*|*/.|*/./*|*//*|*/) echo "REFUSING: DEV_OVERLAY and each of DEV_PRE_OVERLAYS must be one plain path inside the repo, spelled one way (letters, digits, . _ / -; no ./, //, /./ or trailing /), not $$ov"; exit 1 ;; esac; \
+  case " $$kall " in *" $$ov "*) echo "REFUSING: $$ov is listed twice (DEV_PRE_OVERLAYS, DEV_OVERLAY): each overlay is applied once"; exit 1 ;; esac; kall="$$kall $$ov"; \
+  { git cat-file -e "HEAD:$$ov/kustomization.yaml" || git cat-file -e "HEAD:$$ov/kustomization.yml"; } 2>/dev/null || { \
+    echo "REFUSING: $$ov holds no committed kustomization: a dev overlay is what runs, so it must be committed"; exit 1; }; \
+  kn=$$((kn + 1)); kr=$$kd/$$kn.render.yaml; ka=$$kd/$$kn.apply.yaml; km=; [ "$$ov" != $(call sq,$(DEV_OVERLAY)) ] || km=1; \
+  $(call sqw,$(DEV_KUSTOMIZE)) "$$kd/src/$$ov" > "$$kr" || { echo "REFUSING: "$(call sq,$(DEV_KUSTOMIZE))" could not render $$ov (as committed)"; exit 1; }; \
+  $(call image_block_each,dev_kustomize_image,;); \
+  sed -e "s|__TAG__|"$(call sq,$(TAG))"|g" "$$kr" > "$$ka" || exit 1; \
+  kl=$$(grep -o '__[A-Z][A-Z0-9_]*__' "$$ka" | sort -u | tr '\n' ' '); \
+  [ -z "$$kl" ] || { echo "REFUSING: the rendered dev overlay $$ov still holds $$kl once TAG is substituted: the dev deploy substitutes __TAG__ only"; exit 1; }; \
+  printf '%s\n' "$$ov" > "$$kd/$$kn.name"; \
+done; \
+ksv=$(call sq,$(strip $(DEV_SERVER_SIDE))); ksm=$(call sq,$(strip $(DEV_FIELD_MANAGER))); \
+for s in $$ksv; do case " $$kall " in *" $$s "*) ;; *) \
+  echo "REFUSING: DEV_SERVER_SIDE names $$s, which is not one of DEV_PRE_OVERLAYS or DEV_OVERLAY (spelled as they are)"; exit 1 ;; esac; done; \
+[ -z "$$ksv" ] || printf '%s\n' "$$ksm" | grep -Eqx '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?' || { \
+  echo "REFUSING: DEV_SERVER_SIDE needs DEV_FIELD_MANAGER, the name server-side apply records as the owner of those fields (lowercase letters, digits and -, e.g. myapp-deploy)"; exit 1; }; \
+ki=0; while [ "$$ki" -lt "$$kn" ]; do ki=$$((ki + 1)); ka=$$kd/$$ki.apply.yaml; ov=$$(cat "$$kd/$$ki.name"); \
+  ksa=; case " $$ksv " in *" $$ov "*) ksa="--server-side --field-manager=$$ksm --force-conflicts" ;; esac; \
+  kw=$$(awk 'function out() { if (k != "" && nm != "") print k "|" nm "|" ns } /^---/ { out(); k = ""; nm = ""; ns = ""; md = 0; next } /^kind:[ \t]/ { k = $$2 } /^metadata:/ { md = 1; next } /^[^ \t]/ { md = 0 } md && /^  name:[ \t]/ { nm = $$2 } md && /^  namespace:[ \t]/ { ns = $$2 } END { out() }' "$$ka" | tr -d "\"'"); \
+  for w in $$kw; do case "$${w%%|*}" in Job) r=$${w#*|}; nm=$${r%%|*}; ns=$${r#*|}; set -- $${ns:+-n "$$ns"}; \
+    $(call sqw,$(DEV_KUBECTL)) delete "$$@" "job/$$nm" --ignore-not-found >/dev/null || { echo "FAIL  could not delete the previous job/$$nm$${ns:+ (namespace $$ns)} before applying $$ov"; exit 1; } ;; esac; done; \
+  $(call sqw,$(DEV_KUBECTL)) apply $$ksa -f - < "$$ka" >/dev/null || { echo "FAIL  kubectl apply$${ksa:+ (server-side)} of the rendered dev overlay $$ov failed"; exit 1; }; \
+  for w in $$kw; do k=$${w%%|*}; r=$${w#*|}; nm=$${r%%|*}; ns=$${r#*|}; set -- $${ns:+-n "$$ns"}; \
+    case "$$k" in \
+      Deployment|StatefulSet|DaemonSet) $(call sqw,$(DEV_KUBECTL)) rollout status "$$@" "$$k/$$nm" --timeout=$(call sq,$(DEV_WAIT_TIMEOUT))s ;; \
+      Job) $(call sqw,$(DEV_KUBECTL)) wait "$$@" --for=condition=complete "job/$$nm" --timeout=$(call sq,$(DEV_WAIT_TIMEOUT))s || { \
+        echo "FAIL  job/$$nm$${ns:+ (namespace $$ns)} in $$ov did not complete; its logs:"; $(call sqw,$(DEV_KUBECTL)) logs "$$@" "job/$$nm" --tail=200 || true; false; } ;; \
+      Pod) $(call sqw,$(DEV_KUBECTL)) wait "$$@" --for=condition=Ready "pod/$$nm" --timeout=$(call sq,$(DEV_WAIT_TIMEOUT))s ;; \
+      *) true ;; \
+    esac || { echo "FAIL  $$k/$$nm$${ns:+ (namespace $$ns)} did not become ready within "$(call sq,$(DEV_WAIT_TIMEOUT))"s"; exit 1; }; done; \
+  echo "$$ov: applied at TAG="$(call sq,$(TAG)); \
+done
+endef
+
+override define require_dev_env_file
+case $(call sq,$(DEV_ENV_FILE)) in ''|-*|*[!A-Za-z0-9._/-]*) \
+  echo "REFUSING: DEV_ENV_FILE must be one plain path (letters, digits, . _ / -), not "$(call sq,$(DEV_ENV_FILE)); exit 1 ;; esac
+endef
+
+# v17: `--wait` waits for the LONG-RUNNING services only, and a ONE-SHOT service is judged by exiting
+# 0. v16 waited on every service, and a run-once init (it creates a bucket or seeds a schema and exits
+# 0) failed `up --wait` ("container … exited (0)"): a healthy deploy failed and its smoke never ran.
+# What is one-shot is read from compose's own model of this stack (`config`), never from a name: a
+# service whose `restart` is `no` (or unset, compose's default) and that the stack DECLARES one-shot,
+# as the target of a `depends_on: <it>: condition: service_completed_successfully` (compose itself then
+# starts its dependent only after it exits 0). Every other service of the stack is waited for, by name;
+# each one-shot must then be `exited 0`. A stack with no one-shot runs v16's command unchanged. A
+# service that exits 0 and is NOT declared is still waited for, and fails the deploy: declare it.
+override define dev_compose
+docker compose --env-file $(call sq,$(DEV_ENV_FILE)) $(foreach p,$(DEV_PROFILES),--profile $(call sq,$(p)))
+endef
+
+override define dev_up
+svcs=$$($(dev_compose) config --services 2>/dev/null) && model=$$($(dev_compose) config 2>/dev/null) || { \
+  echo "REFUSING: compose cannot resolve the dev stack from "$(call sq,$(DEV_ENV_FILE))" to tell its one-shot services from the long-running ones (run its config to see why; not printed here: it carries values)"; exit 1; }; \
+once=$$(printf '%s\n' "$$model" | awk '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); S[s] = 1; dep = 0; next } /^    [^ ]/ { dep = ($$0 == "    depends_on:"); if ($$1 == "restart:") { r = $$2; gsub(/["\047]/, "", r); R[s] = r } next } dep && /^      [^ ]/ { d = $$1; sub(/:$$/, "", d); next } dep && $$0 == "        condition: service_completed_successfully" { T[d] = 1 } END { for (x in T) if ((x in S) && (!(x in R) || R[x] == "no")) print x }' | sort -u); \
+long=$$(printf '%s\n' "$$svcs" | awk -v once=" $$(echo $$once) " '$$0 != "" && index(once, " " $$0 " ") == 0'); \
+ib_up_why() { for s in $$1; do \
+  ps=$$($(dev_compose) ps -a --format '{{.Name}} {{.State}} {{.ExitCode}} {{.Health}}' "$$s" 2>/dev/null) || ps=; \
+  [ -n "$$ps" ] || { echo "FAIL  $$s: compose reports no container for it"; continue; }; \
+  printf '%s\n' "$$ps" | while read -r n st ec hl; do \
+    case "$$st $$hl" in "running healthy"|"running ") continue ;; esac; \
+    why=$$(docker inspect -f '{{if .State.Health}}{{range .State.Health.Log}}{{.Output}}{{end}}{{end}}' "$$n" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1); \
+    x=; [ "$$st" != exited ] || x=" (exit code $$ec)"; \
+    echo "FAIL  $$s ($$n) is $$st$${hl:+ and $$hl}$$x$${why:+; its health check last said: $$why}"; \
+    [ "$$st $$ec" != "exited 0" ] || echo "      $$s exited 0. If it runs once and exits (restart: \"no\"), declare it one-shot: the service that needs it gets depends_on: <it>: condition: service_completed_successfully. dev-pin then waits only for the long-running services and judges it by exiting 0."; \
+  done; done; }; \
+if [ -z "$$once" ] || [ -z "$$long" ]; then \
+  $(dev_compose) up -d --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) || { ib_up_why "$$svcs"; exit 1; }; \
+else \
+  $(dev_compose) up -d --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) $$long || { ib_up_why "$$long"; exit 1; }; \
+  for s in $$once; do st=$$($(dev_compose) ps -a --format '{{.State}} {{.ExitCode}}' "$$s" | sort -u); \
+    [ "$$st" = "exited 0" ] || { echo "FAIL: the one-shot service $$s did not exit 0 (compose reports: $${st:-no container}), so the dev stack is not up"; exit 1; }; done; \
+fi$(foreach s,$(DEV_RECREATE),; $(call dev_recreate,$(s)))
+endef
+
+# v23: DEV_RECREATE names services whose bind-mounted config compose cannot see change, each with the
+# paths it starts from and an optional check run first in a throwaway container:
+#   DEV_RECREATE := nginx
+#   nginx_RECREATE_PATHS := nginx/nginx.conf nginx/templates
+#   nginx_RECREATE_CHECK := nginx -t
+# After `up --wait`, a service whose paths changed after its container started is checked, then
+# recreated alone. Nothing enters the compose model. A missing path, an empty path list and a service
+# the stack does not run refuse. The compose lane only.
+override define dev_recreate
+s=$(call sq,$(1)); \
+case "$$s" in ''|-*|*[!A-Za-z0-9._-]*) echo "REFUSING: DEV_RECREATE entry '$$s' is not a compose service name"; exit 1 ;; esac; \
+[ -n $(call sq,$(strip $($(1)_RECREATE_PATHS))) ] || { \
+  echo "REFUSING: DEV_RECREATE names $$s but "$(call sq,$(1)_RECREATE_PATHS)" is empty: name the bind-mounted config it starts from"; exit 1; }; \
+for p in $(call sqw,$($(1)_RECREATE_PATHS)); do case "$$p" in -*|/*|..|../*|*/..|*/../*) \
+    echo "REFUSING: "$(call sq,$(1)_RECREATE_PATHS)" names $$p: each is a path inside the repo"; exit 1 ;; esac; \
+  [ -e "$$p" ] || { echo "REFUSING: "$(call sq,$(1)_RECREATE_PATHS)" names $$p, which is not in this checkout: a misspelt path would never recreate $$s"; exit 1; }; done; \
+ids=$$($(dev_compose) ps -q "$$s" 2>/dev/null) || ids=; \
+[ -n "$$ids" ] || { echo "REFUSING: DEV_RECREATE names $$s, but the dev stack runs no container for $$s"; exit 1; }; \
+ch=; for id in $$ids; do st=$$(docker inspect -f '{{.State.StartedAt}}' "$$id" 2>/dev/null) || st=; rf=$$(mktemp); \
+  touch -d "$$st" "$$rf" 2>/dev/null && [ -n "$$st" ] || { rm -f "$$rf"; \
+    echo "REFUSING: could not read when $$s's container $$id started ('$$st'), so nothing says whether it runs its current config"; exit 1; }; \
+  c=$$(find $(call sqw,$($(1)_RECREATE_PATHS)) -newer "$$rf" -print 2>/dev/null | head -n 1); rm -f "$$rf"; [ -z "$$c" ] || ch=$$c; done; \
+if [ -n "$$ch" ]; then \
+  $(if $(strip $($(1)_RECREATE_CHECK)),$(call dev_recreate_check,$(1)) || { \
+    echo "FAIL  $$s's changed config fails its check ("$(call sq,$(strip $($(1)_RECREATE_CHECK)))"): $$s is not recreated and keeps running its previous one"; exit 1; }; )\
+  $(dev_compose) up -d --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) --force-recreate --no-deps "$$s" || { ib_up_why "$$s"; exit 1; }; \
+  echo "$$s: recreated ($$ch changed after its container started)"; \
+fi
+endef
+
+# v25: the check runs while the service's own container holds its fixed addresses. `compose run` hands
+# the throwaway container the service's networks with their `ipv4_address` / `ipv6_address` /
+# `mac_address`, which docker refuses ("Address already in use"), so for a service that pins one the
+# check runs on compose's resolved model of the stack (`config`: the same image, mounts and
+# environment), read from stdin, with only those keys of that service dropped. A service that pins
+# no address runs its check as `$(dev_compose) run`.
+override define dev_recreate_check
+m=$$($(dev_compose) config 2>/dev/null) || { \
+  echo "REFUSING: compose cannot resolve the dev stack from "$(call sq,$(DEV_ENV_FILE))" to run $$s's check (run its config to see why; not printed here: it carries values)"; exit 1; }; \
+fx=$$(printf '%s\n' "$$m" | awk -v s="$$s" '/^[^ ]/ { top = $$0; in_s = 0; print; next } top == "services:" && /^  [^ ]/ { in_s = ($$1 == s ":"); print; next } in_s && /^ +(ipv4_address|ipv6_address|mac_address):/ { next } { print }'); \
+if [ "$$fx" = "$$m" ]; then \
+  $(dev_compose) run --rm --no-deps -T "$$s" $(call sqw,$($(1)_RECREATE_CHECK)); \
+else \
+  printf '%s\n' "$$fx" | $(dev_compose) -f - run --rm --no-deps -T "$$s" $(call sqw,$($(1)_RECREATE_CHECK)); \
+fi
+endef
+
+# v17: `dev-pin` pins only an IMMUTABLE tag the block publishes: `sha-<commit>` (publish-sha's, the
+# commit abbreviated as COMMIT is, 12 hex digits, up to the full 40) or a released version (digits and
+# dots, tagged `v<version>` in this checkout). v16 checked only that the registry held the tag, so
+# the tags `dev` and `latest` (moving: the stack changes at the next push) and `candidate-<commit>`
+# (pushed BEFORE its scan, so possibly the very image the scan rejected) were pinned like any other.
+override define require_pin_tag
+t=$(call sq,$(TAG)); \
+if printf '%s\n' "$$t" | grep -Eqx 'sha-[0-9a-f]{12,40}'; then :; \
+elif printf '%s\n' "$$t" | grep -Eqx '[0-9]+(\.[0-9]+)+'; then \
+  git rev-parse -q --verify "refs/tags/v$$t^{commit}" >/dev/null 2>&1 || { \
+    echo "REFUSING: TAG=$$t is not a released version here (no tag v$$t; git fetch --tags), and dev-pin pins only an immutable, published tag"; exit 1; }; \
+else \
+  echo "REFUSING: TAG=$$t is not an immutable tag the image block publishes. Pin sha-<commit> (make publish-sha) or a released version; dev and latest move, and a candidate- tag is pushed before its scan."; exit 1; \
+fi
+endef
+
+dev-pin: ## Point the dev stack (compose, or the kustomize dev overlay) at an ALREADY-PUBLISHED tag and restart it (rollback path)
+	@$(ib_run_snap)$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(value gh_release_publish),,$(error REFUSING: the image block (v24) publishes its GitHub Release with the gh-release block (gh_release_preflight, gh_release_publish), which this makefile does not define. Paste `luxarch --emit gh-release` directly below the image block))set -e; set -f; $(if $(filter-out default,$(origin MAKE_COMMAND)),echo "REFUSING: MAKE_COMMAND is set from outside the makefile"; exit 1; )$(if $(strip $(MAKEFILES)),echo "REFUSING: MAKEFILES is set so make read makefiles before this one that nobody committed or named: unset it"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )$(if $(filter-out default undefined,$(origin MAKECMDGOALS)),echo "REFUSING: MAKECMDGOALS is set from outside the makefile"; exit 1; )$(if $(filter command% environment%,$(origin SHELL) $(origin .SHELLFLAGS)),echo "REFUSING: SHELL or .SHELLFLAGS comes from the command line or the environment: the recipe would run in another shell"; exit 1; )$(if $(findstring x,$(filter-out --%,$(filter -%,$(.SHELLFLAGS)))),echo "REFUSING: .SHELLFLAGS traces the recipe (-x) and would print every value spliced into it"; exit 1; )\
+	[ -z "$${BASH_ENV:-}$${ENV:-}" ] || { echo "REFUSING: BASH_ENV or ENV is set: a shell startup file ran before this recipe"; exit 1; }; case $$- in *x*) echo "REFUSING: the recipe shell traces its commands (-x) and would print every value spliced into it"; exit 1 ;; esac; \
+	ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; \
+	[ -n "$$ib_dm" ] && git ls-files --error-unmatch -- "$$ib_dm" >/dev/null 2>&1 || { \
+	  echo "REFUSING: this directory's default makefile ($${ib_dm:-none}) is not tracked by git: what make reads first must be committed"; exit 1; }; \
+	ib_ml='$(subst ','\'',$(MAKEFILE_LIST))'; set -- $$ib_ml; \
+	[ "$$(cd "$$(dirname -- "$$1")" && pwd -P)/$$(basename -- "$$1")" = "$$(pwd -P)/$$ib_dm" ] || { \
+	  echo "REFUSING: make read $$1 first and not this directory's default makefile ($$ib_dm): run make without -f"; exit 1; }; \
+	ib_db=$$(env -i PATH="$$PATH" HOME="$$HOME" '$(subst ','\'',$(MAKE_COMMAND))' -pq -f "$$ib_dm" $(foreach g,$(MAKECMDGOALS),'$(subst ','\'',$(g))') 2>&1) || true; \
+	printf '%s\n' "$$ib_db" | grep -q '^# Variables' && ! printf '%s\n' "$$ib_db" | grep -Eq '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' || { \
+	  echo "REFUSING: the image block could not re-read this makefile in a clean environment (env -i, no command-line variables) with these goals. make said: $$(printf '%s\n' "$$ib_db" | grep -E '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' | head -n 3 | tr '\n' ' ')"; exit 1; }; \
+	ib_cml=$$(printf '%s\n' "$$ib_db" | sed -n 's/^MAKEFILE_LIST :*= *//p' | head -n 1); \
+	for ib_x in $$ib_ml; do case " $$ib_cml " in *" $$ib_x "*) ;; *) \
+	  echo "REFUSING: make read $$ib_x and a clean evaluation of $$ib_dm does not (a second -f): run make with the default makefile only"; exit 1 ;; esac; done; \
+	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
+	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
+	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
+	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
+	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
+	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
+	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
+	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
+	$(require_main_checkout); $(require_registry); $(require_images)$(require_dev_deploy); $(require_dev_env_file); $(require_pin_tag); \
+	$(call image_block_each,dev_pin_check,;); \
+	$(if $(filter none,$(DEV_DEPLOY)),:,$(if $(filter kustomize,$(DEV_DEPLOY)),$(dev_kustomize),$(call pin_env_tag,$(DEV_ENV_FILE),$(TAG),$(foreach p,$(DEV_PROFILES),--profile $(p)),$(call image_block_each,img_base,)); $(dev_up)))$(ib_unchanged)
+
+# ── Verify: build from source, locally, every run ───────────────────────────────────────────────
+# The test image must carry the SAME app layers production ships, plus the dev group. Two Dockerfile
+# shapes do that, and either is canonical:
+#   - `FROM production AS test`, putting back what production stripped (`python -m ensurepip`)
+#     before `poetry install --with dev`;
+#   - one shared `app` stage that both `test` and `production` build FROM, when production also
+#     strips poetry. v3 said only "FROM production", which a production stage hardened per
+#     FLEET-BUILD-DEPLOY-STANDARD (no pip/poetry in the runtime) cannot satisfy literally.
+# Either way the Dockerfile needs a stage named `test`: this target builds it. v16, IMAGES set: the
+# first image's, the one the suite runs in (TEST_IMAGE). v23: under `DEV_DEPLOY := none` (a tool mirror
+# only) it refuses and builds nothing, as `dev-deploy` and `dev-pin` do.
+
+test-build: ## Build the LOCAL test image from source (never pushed, never a deploy tag)
+	@$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(filter none,$(DEV_DEPLOY)),echo "REFUSING: "$(call sq,$(IB_NO_STACK))"; it has no app image to build a test stage of"; exit 1,set -f; docker build --load --target test $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(IMAGE_PRIMARY))) -t $(call sq,$(TEST_IMAGE)) $(call sq,$(call img_context,$(IMAGE_PRIMARY))) >/dev/null)
+# luxarch:image-block end - DO NOT edit this marker line: the block's runtime guard reads its range.
+
+# luxarch:gh-release asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit gh-release`.
+# ── The GitHub Release: this version's notes on origin's /releases page ──────────────────────────
+# Emitted by `luxarch --emit gh-release`. Paste it directly BELOW the image block (v24 or later), in the
+# same makefile: the block's `release` and `release-public` run its macros, every block target refuses
+# without it, and the block's inline guard checks these lines as its own. Until image block v24 these
+# lines were part of the image block (v8-v23). Each `vN:` below is the image block version in which
+# that line came in, and `v1:` this block's own.
+# The GitHub Release: this version's user-facing notes on the repo's /releases page (--doc
+# FLEET-RELEASE-PROCESS §9, `repo.github_release_wired`). v8: v1-v7 had no step for it, so an exact copy
+# of this DO-NOT-EDIT block was red on that rule and the only ways to green were editing the block or a
+# target outside `release` that nothing runs. `release` now runs it last, and checks everything it needs
+# BEFORE the first push, against the REMOTE: `gh release create --verify-tag` needs the tag on GitHub, so
+# a tag that exists only locally would let the image push and the Release fail. If the Release step
+# still fails, re-run `make gh-release` alone: it is idempotent, and it needs the pushed tag, not HEAD
+# (`release` refuses an already-released version, and HEAD moves on after the release commit). With
+# PUBLIC_REGISTRY set, `release-public` runs it last instead, after the public copy (v23).
+# RELEASE_NOTES is found, not assumed: `<app>/release_notes/$(VERSION).md` wherever the app lives, up to
+# three directories down (`app/`, `src/<pkg>/`, `apps/backend/app/`). Set it above the image block only when
+# more than one app ships notes.
+RELEASE_NOTES ?= $(wildcard release_notes/$(VERSION).md */release_notes/$(VERSION).md */*/release_notes/$(VERSION).md */*/*/release_notes/$(VERSION).md)
+
+# v1: the Release is created, and read back, on ORIGIN's GitHub repository, named to gh with `-R
+# github.com/<owner>/<repo>` on every `gh release` call. Without it gh acts on the repository IT
+# resolves (GH_REPO in the shell, `gh repo set-default`, an `upstream` remote), where another app with
+# the same tag passes `--verify-tag`, and the read-back vouched for that repository. origin's URL is
+# read as git expands it (`git remote get-url origin`, the URL `require_origin_tag` asked for the tag):
+# https or ssh on github.com (ssh over port 443 at ssh.github.com too), or it refuses (an ssh host
+# alias names no host it can check; the URL is not printed: it may carry a token). A GH_REPO
+# naming another repository refuses, so a shell set up for another repo is never silently overridden.
+override define gh_release_repo
+ib_gho=$$(git remote get-url origin 2>/dev/null) || { echo "REFUSING: this checkout has no origin remote, so nothing names the GitHub repository the Release belongs to"; exit 1; }; \
+ib_ghr=$$(printf '%s\n' "$$ib_gho" | awk 'NR == 1 { u = tolower($$0) } END { if (NR != 1) exit; if (!sub(/^(https?:\/\/([^\/@]*@)?github\.com(:443)?\/|ssh:\/\/([^\/@]*@)?(github\.com(:22)?|ssh\.github\.com(:443)?)\/|([^\/@:]*@)?github\.com:)/, "", u)) exit; sub(/\/$$/, "", u); sub(/\.git$$/, "", u); if (u ~ /^[a-z0-9_.-]+\/[a-z0-9_.-]+$$/ && u !~ /\/\.+$$/) print u }'); \
+[ -n "$$ib_ghr" ] || { echo "REFUSING: origin's URL is not a github.com repository (https://github.com/<owner>/<repo>, git@github.com:<owner>/<repo>, or ssh://git@ssh.github.com:443/<owner>/<repo>), so it names no GitHub repository for the Release. An ssh host alias (git@<alias>:<owner>/<repo>) does not say which host it is: set origin to one of those forms (git remote set-url origin git@github.com:<owner>/<repo>.git)"; exit 1; }; \
+[ -z "$${GH_REPO:-}" ] || [ "$$(printf '%s\n' "$$GH_REPO" | tr 'A-Z' 'a-z' | sed -e 's|^https://||' -e 's|^github\.com/||' -e 's|\.git$$||' -e 's|/$$||')" = "$$ib_ghr" ] || { \
+  echo "REFUSING: GH_REPO is '$$GH_REPO', and origin is github.com/$$ib_ghr: the Release belongs to origin's repository. Unset GH_REPO"; exit 1; }
+endef
+
+override define gh_release_preflight
+command -v gh >/dev/null 2>&1 || { echo "REFUSING: the GitHub CLI (gh) is not installed; the release publishes its notes with it"; exit 1; }; \
+ghv=$$(gh --version 2>/dev/null | head -n 1 || true); \
+printf '%s\n' "$$ghv" | grep -Eq '^gh version [0-9]+\.[0-9]+\.[0-9]+' || { \
+  echo "REFUSING: $$(command -v gh) is not the GitHub CLI: its --version printed '$$ghv', not 'gh version X.Y.Z'. Reinstall gh"; exit 1; }; \
+ghh=$$(gh release view --help 2>&1 || true); case "$$ghh" in *--json*) ;; *) \
+  echo "REFUSING: $$ghv is too old: its gh release view takes no --json, which the release reads the Release back with. Install a gh whose 'gh release view --help' lists --json"; exit 1 ;; esac; \
+$(gh_release_repo); \
+gh auth status --hostname github.com >/dev/null 2>&1 || { echo "REFUSING: gh is not authenticated to github.com (gh auth login)"; exit 1; }; \
+set -- $(call sqw,$(RELEASE_NOTES)); if [ $$# -ne 1 ]; then \
+  echo "REFUSING: need exactly ONE release notes file for "$(call sq,$(VERSION))", found $$#: "$(call sq,$(or $(RELEASE_NOTES),none)); \
+  echo "Write <app>/release_notes/"$(call sq,$(VERSION))".md (luxarch --emit release-notes-guide), or set RELEASE_NOTES above the image block."; \
+  exit 1; \
+fi; \
+$(require_origin_tag); \
+$(gh_release_notes_tagged)
+endef
+
+# v2: the notes published are the ones the tagged commit holds (`git cat-file blob v$(VERSION):<file>`,
+# the path read from this directory), never the working tree's: an uncommitted edit, or one committed
+# after the tag, would put text on the Release that the released commit does not carry. A tag that does
+# not hold the notes file refuses, in the preflight, before anything is pushed. An absolute
+# RELEASE_NOTES under this directory is read relative to it; one outside it names no file the tag holds.
+override gh_release_notes_path = $(patsubst $(CURDIR)/%,%,$(strip $(RELEASE_NOTES)))
+override define gh_release_notes_tagged
+$(if $(filter /%,$(gh_release_notes_path)),echo "REFUSING: RELEASE_NOTES is "$(call sq,$(strip $(RELEASE_NOTES)))": outside this checkout ("$(call sq,$(CURDIR))") and so in no tagged commit. Set it to the notes file inside the repo"; exit 1; )\
+git cat-file -e $(call sq,refs/tags/v$(VERSION)^{commit}:./$(gh_release_notes_path)) 2>/dev/null || { \
+  echo "REFUSING: v"$(call sq,$(VERSION))" does not hold "$(call sq,$(strip $(RELEASE_NOTES)))": the GitHub Release publishes the notes the tagged commit holds. Commit the notes, then tag (a released tag is never moved: bump VERSION)"; exit 1; }
+endef
+
+# v23: a Release is reported only when gh shows it published (by its tag, and not a draft): an exit
+# status is no proof, and a `gh` that is not the GitHub CLI exits 0 having published nothing.
+override define gh_release_shown
+ib_ght=$$(gh release view $(call sq,v$(VERSION)) -R "github.com/$${ib_ghr:?}" --json tagName,isDraft --jq '.tagName + " " + (.isDraft | tostring)' 2>/dev/null || true); [ "$$ib_ght" = $(call sq,v$(VERSION))" false" ]
+endef
+
+override define gh_release_publish
+if $(gh_release_shown); then \
+  echo "GitHub Release v"$(call sq,$(VERSION))" already exists on github.com/$$ib_ghr, skipped (a Release, like its tag, is immutable)"; \
+elif [ "$$ib_ght" = $(call sq,v$(VERSION))" true" ]; then \
+  echo "REFUSING: GitHub Release v"$(call sq,$(VERSION))" is a draft, which nobody can see: publish or delete the draft v"$(call sq,$(VERSION)); exit 1; \
+else \
+  ( ib_nt=$$(mktemp) || { echo "REFUSING: mktemp failed, so there is no file to hand gh the tagged notes in; nothing was published"; exit 1; }; \
+    trap 'trap "" HUP INT TERM; rm -f "$$ib_nt"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+    git cat-file blob $(call sq,refs/tags/v$(VERSION)^{commit}:./$(gh_release_notes_path)) > "$$ib_nt" || { \
+      echo "REFUSING: could not read "$(call sq,$(strip $(RELEASE_NOTES)))" from v"$(call sq,$(VERSION))"; nothing was published"; exit 1; }; \
+    gh release create $(call sq,v$(VERSION)) -R "github.com/$${ib_ghr:?}" --verify-tag --title $(call sq,$(VERSION)) --notes-file "$$ib_nt" || { \
+      echo "REFUSING: gh release create v"$(call sq,$(VERSION))" failed; nothing was published"; exit 1; } ) || exit 1; \
+  $(gh_release_shown) || { \
+    echo "REFUSING: gh release create exited 0, but gh release view v"$(call sq,$(VERSION))" does not show the Release: nothing is published"; exit 1; }; \
+  echo "Published GitHub Release v"$(call sq,$(VERSION))" on github.com/$$ib_ghr"; \
+fi
+endef
+
+# v23: with PUBLIC_REGISTRY set, users pull from there, so the GitHub Release follows the public copy:
+# `release` leaves it to `release-public`, and a standalone `gh-release` refuses until every image's
+# public `:$(VERSION)` exists (any answer but the manifest refuses, an unreachable registry too).
+# v2: and until the copy is the release, judged by digest as `release-public PUBLIC_RESUME=1` judges
+# it: every image's public `:$(VERSION)` holds the digest of its released `:$(VERSION)` (another digest
+# refuses: it is immutable, so bump VERSION), and with PUBLIC_LATEST its public `:latest` holds it too
+# (a copy that stopped before `:latest` refuses and names the resume, which moves it and then publishes
+# the Release). An older version, copied without moving `:latest`, runs with `PUBLIC_LATEST=` on the
+# command line, as its copy did.
+override define gh_release_public_check
+case $(call sq,$(strip $(PUBLIC_LATEST))) in ''|1) ;; *) echo "REFUSING: PUBLIC_LATEST is empty or 1, not "$(call sq,$(PUBLIC_LATEST)); exit 1 ;; esac; \
+docker manifest inspect $(call sq,$(call img_public,$(1))) >/dev/null 2>&1 || { \
+  echo "REFUSING: "$(call sq,$(call img_public,$(1)))" is not published, and the GitHub Release follows the public copy (users pull from "$(call sq,$(PUBLIC_REGISTRY))"): make release-public publishes both"; exit 1; }; \
+rd=$$(docker buildx imagetools inspect $(call sq,$(call img_version,$(1))) --format '{{.Manifest.Digest.Encoded}}' 2>/dev/null) || rd=; \
+case "$$rd" in ''|*[!0-9a-f]*) echo "REFUSING: could not read the digest of the released "$(call sq,$(call img_version,$(1)))", so nothing proves "$(call sq,$(call img_public,$(1)))" is the release"; exit 1 ;; esac; \
+pd=$$(docker buildx imagetools inspect $(call sq,$(call img_public,$(1))) --format '{{.Manifest.Digest.Encoded}}' 2>/dev/null) || pd=; \
+case "$$pd" in ''|*[!0-9a-f]*) echo "REFUSING: could not read the digest of "$(call sq,$(call img_public,$(1)))", so nothing proves it is the release"; exit 1 ;; esac; \
+[ "$$pd" = "$$rd" ] || { \
+  echo "REFUSING: "$(call sq,$(call img_public,$(1)))" is PUBLISHED at another digest (sha256:$$pd) than the released "$(call sq,$(call img_version,$(1)))" (sha256:$$rd): the GitHub Release would name a public image that is not the release, and it is immutable. Bump VERSION."; exit 1; }$(if $(filter 1,$(strip $(PUBLIC_LATEST))),; \
+ld=$$(docker buildx imagetools inspect $(call sq,$(call img_public_latest,$(1))) --format '{{.Manifest.Digest.Encoded}}' 2>/dev/null) || ld=; \
+[ "$$ld" = "$$rd" ] || { \
+  echo "REFUSING: "$(call sq,$(call img_public_latest,$(1)))" is not at the released digest sha256:$$rd (it reads '$${ld:-nothing}'): the public copy stopped before :latest. make release-public PUBLIC_RESUME=1 moves it and then publishes the GitHub Release. An older version that leaves :latest where it is: make gh-release PUBLIC_LATEST="; exit 1; })
+endef
+
+gh-release: ## Publish the GitHub Release for v$(VERSION) from its release notes (idempotent; `release` runs it, or `release-public` with PUBLIC_REGISTRY set)
+	@$(ib_run_snap)$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(value gh_release_publish),,$(error REFUSING: the image block (v24) publishes its GitHub Release with the gh-release block (gh_release_preflight, gh_release_publish), which this makefile does not define. Paste `luxarch --emit gh-release` directly below the image block))set -e; set -f; $(if $(filter-out default,$(origin MAKE_COMMAND)),echo "REFUSING: MAKE_COMMAND is set from outside the makefile"; exit 1; )$(if $(strip $(MAKEFILES)),echo "REFUSING: MAKEFILES is set so make read makefiles before this one that nobody committed or named: unset it"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )$(if $(filter-out default undefined,$(origin MAKECMDGOALS)),echo "REFUSING: MAKECMDGOALS is set from outside the makefile"; exit 1; )$(if $(filter command% environment%,$(origin SHELL) $(origin .SHELLFLAGS)),echo "REFUSING: SHELL or .SHELLFLAGS comes from the command line or the environment: the recipe would run in another shell"; exit 1; )$(if $(findstring x,$(filter-out --%,$(filter -%,$(.SHELLFLAGS)))),echo "REFUSING: .SHELLFLAGS traces the recipe (-x) and would print every value spliced into it"; exit 1; )\
+	[ -z "$${BASH_ENV:-}$${ENV:-}" ] || { echo "REFUSING: BASH_ENV or ENV is set: a shell startup file ran before this recipe"; exit 1; }; case $$- in *x*) echo "REFUSING: the recipe shell traces its commands (-x) and would print every value spliced into it"; exit 1 ;; esac; \
+	ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; \
+	[ -n "$$ib_dm" ] && git ls-files --error-unmatch -- "$$ib_dm" >/dev/null 2>&1 || { \
+	  echo "REFUSING: this directory's default makefile ($${ib_dm:-none}) is not tracked by git: what make reads first must be committed"; exit 1; }; \
+	ib_ml='$(subst ','\'',$(MAKEFILE_LIST))'; set -- $$ib_ml; \
+	[ "$$(cd "$$(dirname -- "$$1")" && pwd -P)/$$(basename -- "$$1")" = "$$(pwd -P)/$$ib_dm" ] || { \
+	  echo "REFUSING: make read $$1 first and not this directory's default makefile ($$ib_dm): run make without -f"; exit 1; }; \
+	ib_db=$$(env -i PATH="$$PATH" HOME="$$HOME" '$(subst ','\'',$(MAKE_COMMAND))' -pq -f "$$ib_dm" $(foreach g,$(MAKECMDGOALS),'$(subst ','\'',$(g))') 2>&1) || true; \
+	printf '%s\n' "$$ib_db" | grep -q '^# Variables' && ! printf '%s\n' "$$ib_db" | grep -Eq '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' || { \
+	  echo "REFUSING: the image block could not re-read this makefile in a clean environment (env -i, no command-line variables) with these goals. make said: $$(printf '%s\n' "$$ib_db" | grep -E '^([^ #][^:]*:[0-9]+|make[^:]*): [*][*][*] ' | head -n 3 | tr '\n' ' ')"; exit 1; }; \
+	ib_cml=$$(printf '%s\n' "$$ib_db" | sed -n 's/^MAKEFILE_LIST :*= *//p' | head -n 1); \
+	for ib_x in $$ib_ml; do case " $$ib_cml " in *" $$ib_x "*) ;; *) \
+	  echo "REFUSING: make read $$ib_x and a clean evaluation of $$ib_dm does not (a second -f): run make with the default makefile only"; exit 1 ;; esac; done; \
+	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
+	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
+	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
+	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
+	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
+	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
+	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
+	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
+	$(gh_release_preflight); \
+	$(if $(strip $(PUBLIC_REGISTRY)),$(call image_block_each,gh_release_public_check,;); )$(gh_release_publish)$(ib_unchanged)
+# luxarch:gh-release end - DO NOT edit this marker line: the image block's runtime guard reads its range.
+
+# luxarch:smoke asset v12 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit smoke`.
+# ── Smoke: probe the DEPLOYED stack from outside, after every dev deploy ──────────────────────────
+# Emitted by `luxarch --emit smoke`; paste below the image block. `make test` runs the app in-process
+# against its test stack, so it cannot see the proxy, the server, the production image or an entry
+# point other than the app's. One repo shipped four bugs under a green `make check` that only a probe
+# of the deployed stack found: a rate limiter that took the host down, a proxy serving an unstyled UI,
+# a standalone script that crashed on a circular import in the production image, and a Host-header
+# defence no test exercised. Each probe below is aimed at one of them. `make dev-deploy` runs it
+# (`repo.stack_smoke_wired`); a FAIL fails the deploy, and a probe that cannot run says NOT RUN and
+# why, never a silent pass.
+#
+# Settings are `?=` defaults: override them above this block (or in Makefile.local for a host name).
+
+# Setting: where the dev stack is reachable from the build host (e.g. https://dev.example.com) ---
+SMOKE_URL ?=
+# Setting: the deployed containers to probe on the docker host the deploy restarted. Each must run
+# THIS build (its image's org.opencontainers.image.revision label names the commit) and reach
+# `healthy` by its own HEALTHCHECK. For a stack that serves no HTTP (a collector, a poller) this is
+# the probe, and SMOKE_URL stays empty; an HTTP stack may list its containers too (v5) ----------
+SMOKE_CONTAINERS ?=
+# Setting: how many seconds a container may stay `starting` before its health probe FAILs (v5) --
+SMOKE_HEALTH_WAIT ?= 180
+# Setting: how many seconds every container must STAY healthy, with no restart, after its first
+# healthy sample; a HEALTHCHECK with a longer interval stretches it to one interval, so that check
+# has run again (v6) ------------------------------------------------------------------------------
+SMOKE_HEALTH_SETTLE ?= 30
+# Setting: the health path; its response must name the build's commit (any field name) -------
+SMOKE_HEALTH_PATH ?= /health
+# Setting: a static asset the image serves (empty only if the app serves no static files) -----
+SMOKE_STATIC_PATH ?= /static/css/app.css
+# Setting: a path that needs authentication; the token comes from the SMOKE_AUTH_TOKEN env var -
+SMOKE_AUTH_PATH ?=
+# Setting: the content type the signed-in answer carries (e.g. application/json, or
+# text/event-stream for a stream). Required with SMOKE_AUTH_PATH, so a proxy's or an error page's
+# 200 cannot pass for a signed-in answer (v11) -------------------------------------------------
+SMOKE_AUTH_TYPE ?=
+# Setting: the package directory of standalone entry points, and the image's import root -------
+SMOKE_SCRIPTS_DIR ?= app/scripts
+SMOKE_IMPORT_ROOT ?= .
+# Setting: entry-point MODULES outside that directory. The default is every `*_main` module at the
+# app package's root, where the layout standard (fw.module_homes) puts a service's entry points
+# (`app.portal_main`); list them yourself for any other place (v3) ---------------------------
+SMOKE_ENTRY_MODULES ?= $(basename $(subst /,.,$(patsubst $(SMOKE_IMPORT_ROOT)/%,%,$(wildcard $(SMOKE_IMPORT_ROOT)/app/*_main.py))))
+# Setting: the env file the dev stack runs with; each entry point is imported with it, because a
+# module that builds the app's settings needs the config the deployed container has (v2). Its
+# `TAG=` line names the build the deploy pinned, and that is the build every probe expects (v6).
+# v9: by default the image block's DEV_ENV_FILE, the file `dev-pin` wrote, so a second dev stack
+# deployed with `DEV_ENV_FILE=…` is probed against its own pin, not `.env.dev`'s -------------------
+SMOKE_ENV_FILE ?= $(or $(DEV_ENV_FILE),.env.dev)
+# Setting: extra `docker run` options for the entry-point imports (e.g. -e NAME=value) ----------
+SMOKE_RUN_OPTS ?=
+# Setting: extra curl options (e.g. --cacert <file> for a private CA) -------------------------
+SMOKE_CURL_OPTS ?=
+
+# v11: the key reaches curl on its standard input, never its command line, where any user on the
+# host could read it for as long as curl runs (a stream holds it open). The signed-in probe wants
+# SMOKE_AUTH_TYPE as its media type (any case) and a whole body, or be an event stream still open
+# when the probe stops reading, and a wrong key must be refused: the real key with its second-to-last
+# character before any `=` padding changed (in any case), so a check of the key's shape alone, or of
+# its decoded bytes, does not pass. A forged Host passes only on
+# a 4xx other than a timeout (408) or a rate limit (429): a 5xx is the app failing, not refusing.
+# An empty SMOKE_CONTAINERS prints NOT RUN.
+# v8: a forged-Host 502 also names the SNI cause: a front proxy that sends the client's Host as its
+# upstream TLS SNI meets the catch-all's ssl_reject_handshake, so even `return 400` never answers.
+# v8: the static-asset probe keeps its expected content type in its own variable. v7 reused `want`,
+# the build the stack should run, so every SMOKE_CONTAINERS probe after it compared the revision with
+# "text/css" and FAILed a stack that was running the right build.
+# v7: git's own error is shown when the commit cannot be read. v6 discarded it, so a checkout owned by
+# another user (git's "dubious ownership" refusal) printed only "git rev-parse failed". Trusting the
+# checkout is the operator's call, made once with git's own remedy, never bypassed here: the image
+# block's dirty-tree check refuses the same checkout for the same reason.
+# v6: a forged Host that is answered names the defence to install (FLEET-BUILD-DEPLOY-STANDARD "Trusted hosts"):
+# v5 said the defence was off and nothing said what it is, so each repo invented its own.
+# v6: one healthy sample was enough, so a container that crashed and restarted right after it PASSed.
+# A container now passes only when it is still healthy SMOKE_HEALTH_SETTLE seconds later (at least
+# one interval of its HEALTHCHECK) with the same start time and restart count. The build expected is the one SMOKE_ENV_FILE's `TAG=` pins: v5
+# compared against HEAD only, so a `make dev-pin TAG=<release>` rollback could never be verified.
+# A forged-Host 502 behind a front proxy names its likely cause; a refusal is only credited when the
+# same URL answers the real Host (a stack that answers nothing does not refuse anything).
+# v5: a stack with no HTTP surface has nothing for the HTTP probes to ask, and v4 refused to run at all
+# without SMOKE_URL. It is probed through its containers instead (SMOKE_CONTAINERS): the build each
+# runs and the verdict of its own HEALTHCHECK, beside the entry-point imports.
+# v4: a 502/503/504 on the forged-Host probe is the PROXY answering for an app that did not, not a refusal.
+# v3 printed "PASS  forged Host refused (502)" while the stack was still starting, beside two FAILs that
+# said the same thing; the probe can only pass on an answer from the app itself.
+smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host refused, auth, containers healthy, standalone entry points
+	@set -u; fail=0; \
+	[ -n "$(strip $(SMOKE_URL)$(SMOKE_CONTAINERS))" ] || { echo "REFUSING: set SMOKE_URL to the dev stack's address (Makefile.local), or SMOKE_CONTAINERS to its containers when it serves no HTTP"; exit 2; }; \
+	probe() { curl -sS --max-time 15 $(SMOKE_CURL_OPTS) -o "$$B" -w '%{http_code} %{content_type}' "$$@" 2>/dev/null || echo "000 -"; }; \
+	B=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$B"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	sha=$$(git rev-parse --short=7 HEAD) || sha=; \
+	pin=; if [ -n "$(SMOKE_ENV_FILE)" ] && [ -f "$(SMOKE_ENV_FILE)" ]; then pin=$$(sed -n 's/^[[:space:]]*TAG=//p' "$(SMOKE_ENV_FILE)" | tail -n 1 | tr -d "\"' \r"); fi; \
+	want=$$sha; what="this commit"; img="$(SHA_IMAGE)"; \
+	if [ -n "$$pin" ] && { [ -z "$$sha" ] || case "$$pin" in sha-"$$sha"*) false;; *) true;; esac; }; then \
+	  img="$(IMAGE):$$pin"; what="the pinned TAG=$$pin"; want=; \
+	  if ! docker image inspect "$$img" >/dev/null 2>&1 && ! docker pull -q "$$img" >/dev/null 2>&1; then echo "FAIL  $(SMOKE_ENV_FILE) pins TAG=$$pin, and $$img is neither here nor pullable, so the build the stack should run cannot be named"; fail=1; \
+	  else want=$$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$$img" 2>/dev/null | cut -c1-7); \
+	    if [ -z "$$want" ]; then echo "FAIL  $$img carries no org.opencontainers.image.revision label, so the build the stack should run cannot be named"; fail=1; \
+	    else echo "NOTE  $(SMOKE_ENV_FILE) pins TAG=$$pin (revision $$want), not this checkout ($${sha:-unknown}): probing the pinned build"; fi; fi; \
+	elif [ -z "$$sha" ]; then echo "FAIL  cannot read this checkout's commit (git's error is above; a checkout owned by another user needs git config --global --add safe.directory $(CURDIR)), so the deployed build cannot be checked"; fail=1; fi; \
+	if [ -z "$(SMOKE_URL)" ]; then echo "NOT RUN  HTTP probes (health, static asset, forged Host, auth): SMOKE_URL is empty, so the stack is probed only through SMOKE_CONTAINERS (right only for a stack that serves no HTTP)"; \
+	else \
+	r=$$(probe "$(SMOKE_URL)$(SMOKE_HEALTH_PATH)"); hcode=$${r%% *}; \
+	if [ -z "$$want" ]; then :; \
+	elif [ "$$hcode" = 200 ] && grep -q "$$want" "$$B"; then echo "PASS  health names $$what ($$want)"; \
+	else echo "FAIL  $(SMOKE_HEALTH_PATH): $$r, and the response does not name $$want: the stack is not running $$what"; fail=1; fi; \
+	if [ -n "$(SMOKE_STATIC_PATH)" ]; then \
+	  r=$$(probe "$(SMOKE_URL)$(SMOKE_STATIC_PATH)"); ctype=$${r#* }; \
+	  case "$(SMOKE_STATIC_PATH)" in *.css) mime=text/css;; *.js|*.mjs) mime=javascript;; *) mime=;; esac; \
+	  if [ "$${r%% *}" = 200 ] && [ -s "$$B" ] && ! grep -qi '<html' "$$B" && { [ -z "$$mime" ] || case "$$ctype" in *"$$mime"*) true;; *) false;; esac; }; then echo "PASS  static asset served ($(SMOKE_STATIC_PATH), $$ctype)"; \
+	  else echo "FAIL  $(SMOKE_STATIC_PATH): $$r: the proxy or image does not serve the built asset as $${mime:-a file} (a browser refuses a stylesheet or script with the wrong type)"; fail=1; fi; \
+	else echo "NOT RUN  static asset: SMOKE_STATIC_PATH is empty (only right for an app that serves no static files)"; fi; \
+	r=$$(probe -H "Host: smoke-forged.invalid" "$(SMOKE_URL)$(SMOKE_HEALTH_PATH)"); \
+	case "$${r%% *}" in 2??|3??) echo "FAIL  a forged Host header was answered ($$r): the trusted-host defence is not on in the real stack. The app must refuse it: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\" (luxarch --emit trusted-host)"; fail=1;; \
+	  000) if [ "$$hcode" = 000 ]; then echo "FAIL  the forged-Host probe got no answer, and neither did $(SMOKE_HEALTH_PATH) with the real Host: nothing is answering at $(SMOKE_URL), so whether it refuses a forged Host is unknown"; fail=1; \
+	    else echo "PASS  forged Host refused (connection rejected)"; fi;; \
+	  502|503|504) if [ "$$hcode" = 200 ]; then echo "FAIL  the forged-Host probe got $${r%% *} while $(SMOKE_HEALTH_PATH) answers 200 through the same URL: a proxy in front of the stack reported a refusal it could not pass on (a closed connection: nginx's 444) as $${r%% *}, or the stack failed this request. Either way no refusal was seen. Behind another proxy, refuse with an answer: the app's trusted-host check answers 400 through any proxy, so let the forged Host reach it, or have the catch-all server return 400, not 444. If it already returns 400, the front proxy likely sends the client's Host as its upstream TLS SNI and the catch-all's ssl_reject_handshake drops the handshake: pin the proxy's upstream SNI to the real name, or drop ssl_reject_handshake behind a front proxy. Keep SMOKE_URL on the public address: FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\""; \
+	    else echo "FAIL  the forged-Host probe got $${r%% *} from the proxy: the app did not answer, so whether it refuses a forged Host is unknown"; fi; fail=1;; \
+	  408|429) echo "FAIL  the forged-Host probe got $${r%% *} ($$r): a timeout or a rate limit answered, not a check of the Host, so whether it is refused is unknown"; fail=1;; \
+	  4??) echo "PASS  forged Host refused ($${r%% *})";; \
+	  *) echo "FAIL  the forged-Host probe got $${r%% *} ($$r): a refusal is a 4xx, and an app that fails on a forged Host does not refuse it. The app must refuse it: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\""; fail=1;; esac; \
+	if [ -n "$(SMOKE_AUTH_PATH)" ]; then \
+	  r=$$(probe "$(SMOKE_URL)$(SMOKE_AUTH_PATH)"); \
+	  case "$${r%% *}" in 401|403) echo "PASS  $(SMOKE_AUTH_PATH) refuses a request with no credentials ($${r%% *})";; \
+	    *) echo "FAIL  $(SMOKE_AUTH_PATH) answered a request with NO credentials ($$r): it is not protected"; fail=1;; esac; \
+	  aprobe() { w=$$(curl -sS --max-time 15 $(SMOKE_CURL_OPTS) -o "$$B" -w '%{http_code} %{content_type}' -H @- "$(SMOKE_URL)$(SMOKE_AUTH_PATH)" 2>/dev/null); echo "$$? $${w:-000 -}"; }; \
+	  k=$${SMOKE_AUTH_TOKEN:-smoke-wrong-key-$$$$}; pad=; while case "$$k" in *=) true;; *) false;; esac; do pad="$$pad="; k=$${k%=}; done; \
+	  h=$${k%??}; t=$${k#"$$h"}; c=$${t%?}; case "$$c" in [Aa]) c=B;; *) c=A;; esac; \
+	  if [ $${#k} -lt 2 ]; then k="$${k}x$$pad"; else k="$$h$$c$${t#?}$$pad"; fi; h=; t=; \
+	  r=$$(printf 'Authorization: Bearer %s\n' "$$k" | aprobe); k=; r=$${r#* }; \
+	  case "$${r%% *}" in 401|403) echo "PASS  $(SMOKE_AUTH_PATH) refuses a wrong key ($${r%% *})";; \
+	    *) echo "FAIL  $(SMOKE_AUTH_PATH) answered a WRONG key ($$r): it does not check the key it is given"; fail=1;; esac; \
+	  if [ -z "$${SMOKE_AUTH_TOKEN:-}" ]; then echo "FAIL  SMOKE_AUTH_PATH is set but SMOKE_AUTH_TOKEN is not in the environment"; fail=1; \
+	  elif [ -z "$(strip $(SMOKE_AUTH_TYPE))" ]; then echo "FAIL  SMOKE_AUTH_PATH is set but SMOKE_AUTH_TYPE is empty: set it to the content type the signed-in answer carries (application/json, text/event-stream, text/html), so a proxy's or an error page's 200 cannot pass"; fail=1; \
+	  else r=$$(printf 'Authorization: Bearer %s\n' "$$SMOKE_AUTH_TOKEN" | aprobe); arc=$${r%% *}; r=$${r#* }; code=$${r%% *}; ctype=$$(printf '%s' "$${r#* }" | tr A-Z a-z); \
+	    atype=$$(printf '%s' "$(strip $(SMOKE_AUTH_TYPE))" | tr A-Z a-z); \
+	    base=$${ctype%%;*}; base=$${base%% *}; if [ "$$base" = "$$atype" ]; then typed=1; else typed=; fi; \
+	    case "$$arc $$base" in "0 "*) [ -s "$$B" ] || typed=;; "28 text/event-stream") ;; *) typed=;; esac; \
+	    if [ "$$code" = 200 ] && [ -n "$$typed" ]; then echo "PASS  authenticated request ($(SMOKE_AUTH_PATH), $$ctype)"; \
+	    else echo "FAIL  authenticated $(SMOKE_AUTH_PATH): $$r (curl exit $$arc): a signed-in answer is a whole 200 of $(SMOKE_AUTH_TYPE) with a body, or an event stream still open when the probe stops reading"; fail=1; fi; fi; \
+	else echo "NOT RUN  authenticated request: SMOKE_AUTH_PATH is empty"; fi; \
+	fi; \
+	settle=$(SMOKE_HEALTH_SETTLE); healthy=; \
+	[ -n "$(strip $(SMOKE_CONTAINERS))" ] || echo "NOT RUN  containers (build and health): SMOKE_CONTAINERS is empty"; \
+	for c in $(SMOKE_CONTAINERS); do \
+	  if ! rev=$$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$$c" 2>/dev/null); then echo "FAIL  container $$c is not on this docker host: the deploy did not bring it up"; fail=1; continue; fi; \
+	  if [ -n "$$want" ]; then case "$$rev" in *"$$want"*) echo "PASS  $$c runs $$what ($$want)";; \
+	    *) echo "FAIL  $$c runs revision '$$rev', not $$want: the stack is not running $$what (an image with no org.opencontainers.image.revision label cannot say which build it is)"; fail=1;; esac; fi; \
+	  life=$$(docker inspect -f '{{.RestartCount}} {{.State.StartedAt}}' "$$c" 2>/dev/null || echo gone); \
+	  t=0; while :; do \
+	    st=$$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$$c" 2>/dev/null || echo "gone -"); \
+	    case "$$st" in "running starting"|restarting*) [ "$$t" -lt $(SMOKE_HEALTH_WAIT) ] || break; sleep 5; t=$$((t + 5));; *) break;; esac; \
+	  done; \
+	  case "$$st" in "running healthy") \
+	    iv=$$(docker inspect -f '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Interval}}{{end}}' "$$c" 2>/dev/null); \
+	    case "$$iv" in ""|*[!0-9]*) iv=0;; esac; iv=$$((iv / 1000000000)); [ "$$iv" -gt 0 ] || iv=30; \
+	    [ "$$iv" -le "$$settle" ] || settle=$$iv; healthy="$$healthy $$c=$$(printf '%s' "$$life" | tr ' ' '@')";; \
+	    "running none") echo "FAIL  $$c declares no HEALTHCHECK, so nothing shows its process works: declare one in its Dockerfile or compose service"; fail=1;; \
+	    "running starting") echo "FAIL  $$c is still starting after $(SMOKE_HEALTH_WAIT)s: its HEALTHCHECK never passed"; fail=1;; \
+	    "running unhealthy") why=$$(docker inspect -f '{{range .State.Health.Log}}{{.Output}}{{end}}' "$$c" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1); echo "FAIL  $$c is unhealthy by its own HEALTHCHECK: $$why"; fail=1;; \
+	    *) echo "FAIL  $$c is not running ($$st): the deployed process stopped or is crash-looping"; fail=1;; esac; \
+	done; \
+	if [ -n "$$healthy" ]; then sleep "$$settle"; for e in $$healthy; do \
+	  c=$${e%%=*}; life=$$(printf '%s' "$${e#*=}" | tr '@' ' '); \
+	  st=$$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$$c" 2>/dev/null || echo "gone -"); \
+	  now=$$(docker inspect -f '{{.RestartCount}} {{.State.StartedAt}}' "$$c" 2>/dev/null || echo gone); \
+	  if [ "$$now" != "$$life" ]; then echo "FAIL  $$c restarted during the probe (restart count and start time '$$life', then '$$now'): it crashed after its HEALTHCHECK passed"; fail=1; \
+	  else case "$$st" in "running healthy") echo "PASS  $$c is healthy by its own HEALTHCHECK, and still is $${settle}s later with no restart";; \
+	    "running unhealthy") why=$$(docker inspect -f '{{range .State.Health.Log}}{{.Output}}{{end}}' "$$c" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1); echo "FAIL  $$c is unhealthy by its own HEALTHCHECK $${settle}s after it first passed: $$why"; fail=1;; \
+	    *) echo "FAIL  $$c is not running ($$st) $${settle}s after its HEALTHCHECK passed: the deployed process stopped"; fail=1;; esac; fi; \
+	done; fi; \
+	n=0; mods=; \
+	if [ -d "$(SMOKE_SCRIPTS_DIR)" ]; then root=$$(CDPATH= cd -P -- "$(SMOKE_IMPORT_ROOT)" && pwd -P) || exit 1; \
+	  for f in $$(find "$(SMOKE_SCRIPTS_DIR)" -name '*.py' ! -name '__init__.py' | sort); do \
+	  d=$$(CDPATH= cd -P -- "$$(dirname -- "$$f")" && pwd -P) || exit 1; \
+	  case "$$d/" in "$${root%/}/"*) rel="$${d#"$${root%/}"}/$$(basename "$$f")"; rel=$${rel#/} ;; \
+	    *) echo "REFUSING: $$f is not under SMOKE_IMPORT_ROOT ($(SMOKE_IMPORT_ROOT)), so it has no module name to import"; exit 1 ;; esac; \
+	  mods="$$mods $$(printf '%s' "$${rel%.py}" | tr / .)"; done; fi; \
+	mods=$$(printf '%s\n' $$mods $(SMOKE_ENTRY_MODULES) | sort -u); \
+	if [ -n "$$mods" ]; then \
+	  envf=; [ -n "$(SMOKE_ENV_FILE)" ] && [ -f "$(SMOKE_ENV_FILE)" ] && envf="--env-file=$(SMOKE_ENV_FILE)"; \
+	  if ! docker image inspect "$$img" >/dev/null 2>&1 && ! docker pull -q "$$img" >/dev/null 2>&1; then \
+	    echo "FAIL  entry points: $$img is neither built here nor pullable, so no module could be imported (deploy this commit first)"; fail=1; n=-1; \
+	  else for mod in $$mods; do \
+	    n=$$((n + 1)); \
+	    if err=$$(docker run --rm $$envf $(SMOKE_RUN_OPTS) --entrypoint python "$$img" -c "import $$mod" 2>&1 >/dev/null); then echo "PASS  $$mod imports on its own in the production image"; \
+	    else fail=1; why=$$(printf '%s\n' "$$err" | grep -E '^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|Exit)\b' | tail -n 1); why=$${why:-$$(printf '%s\n' "$$err" | grep -v '^[[:space:]]*$$' | tail -n 1)}; \
+	      case "$$err" in *ImportError*|*ModuleNotFoundError*|*"circular import"*) echo "FAIL  $$mod does not import on its own in $$img (a circular or missing import the app's own import order hides): $$why";; \
+	        *) echo "FAIL  $$mod raised at import in $$img: $$why"; [ -n "$$envf" ] || echo "      no env file was passed ($(SMOKE_ENV_FILE) not found): set SMOKE_ENV_FILE to the file the stack runs with";; esac; fi; \
+	  done; fi; \
+	fi; \
+	[ "$$n" -ne 0 ] || echo "NOT RUN  entry points: no module under $(SMOKE_SCRIPTS_DIR) and no SMOKE_ENTRY_MODULES"; \
+	exit $$fail
+
+# luxarch:buildx-setup asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit buildx-setup`.
+BUILDX_BUILDER ?= luxardo-builder
+# v3: every value this target splices into its shell goes through `bx_sq` (one single-quoted word),
+# and BUILDX_BUILDER must be one plain name: v2 spliced $(HOME) and $(BUILDX_BUILDER) bare, and it
+# runs before the image block's own checks. Its own copy of the quoting, because a repo may use this
+# target without the image block.
+define bx_newline
+
+
+endef
+bx_sq = $(if $(findstring $(bx_newline),$(1)),$(error REFUSING: a value buildx-setup splices into its recipe holds a newline),'$(subst ','\'',$(1))')
+buildx-setup:
+	@set -f; case $(call bx_sq,$(BUILDX_BUILDER)) in ''|-*|*[!A-Za-z0-9_.-]*) echo "REFUSING: BUILDX_BUILDER is one builder name ([A-Za-z0-9_.-]), not "$(call bx_sq,$(BUILDX_BUILDER)); exit 1;; esac
+	@set -f; mkdir -p $(call bx_sq,$(HOME)/.docker)
+	@set -f; [ -f $(call bx_sq,$(HOME)/.docker/buildkitd.toml) ] || printf '[worker.oci]\n  gc = true\n  [[worker.oci.gcpolicy]]\n    keepBytes = "20GB"\n    all = true\n' > $(call bx_sq,$(HOME)/.docker/buildkitd.toml)
+	@set -f; docker buildx inspect $(call bx_sq,$(BUILDX_BUILDER)) >/dev/null 2>&1 || \
+	  docker buildx create --name $(call bx_sq,$(BUILDX_BUILDER)) --driver docker-container \
+	    --buildkitd-config $(call bx_sq,$(HOME)/.docker/buildkitd.toml) --use
+	@set -f; docker buildx use $(call bx_sq,$(BUILDX_BUILDER))
+	@set -f; strays=$$(docker buildx ls 2>/dev/null | awk '$$2=="docker-container"{print $$1}' \
+	  | grep -v '^\\_' | sed 's/\*$$//' | grep -vxF $(call bx_sq,$(BUILDX_BUILDER)) | tr '\n' ' '); \
+	if [ -n "$$strays" ] && [ -z $(call bx_sq,$(ALLOW_STRAY_BUILDERS)) ]; then \
+	  echo "REFUSING: stray per-project buildx builders are running: $$strays"; \
+	  echo "Remove them:  docker buildx rm $$strays"; \
+	  exit 1; \
+	fi
+
 
 # luxarch:test-block asset v14 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
 # ── Test: THE suite, in the test image, against an isolated stack of real services ───────────────

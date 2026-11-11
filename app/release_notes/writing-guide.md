@@ -105,3 +105,6 @@ The region that closes this file belongs to the repo, and no guard compares it. 
 Everything above the region is the fleet's: the test, the format, the categories and the rules. Where the region disagrees with it, the fleet text wins. A fleet rule this repo needs changed is an escalation to the guard maintainer, not a region edit.
 
 <!-- --- EDIT THIS: this repo's own writing rules -->
+
+- **Audience:** people running govee2mqtt-py at home to bring Govee devices into Home Assistant. There is no releases page; these notes are published on the GitHub Releases page.
+- **Surfaces (plain-text labels, no releases page to register them in):** `Home Assistant` (the devices and entities you see in HA), `Web UI` (the built-in dashboard on port 8056), `Setup` (installing, configuring and running the container).

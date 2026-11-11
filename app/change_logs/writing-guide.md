@@ -73,3 +73,6 @@ The region that closes this file belongs to the repo, and no guard compares it. 
 Everything above the region is the fleet's: the test, the format, the categories and the rules. Where the region disagrees with it, the fleet text wins. A fleet rule this repo needs changed is an escalation to the guard maintainer, not a region edit.
 
 <!-- --- EDIT THIS: this repo's own writing rules -->
+
+- **Prefix:** `GOVEE2MQTT`.
+- **Audience, narrowed:** also the operator who publishes the release (`make release`, `make release-public`).

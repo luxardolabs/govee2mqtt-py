@@ -32,3 +32,6 @@ Makefile.local
 .claude/.*.lock
 .claude/.*.tmp
 .claude/.*.unreadable-*
+.env.dev
+.env.prod
+.env.*.local
