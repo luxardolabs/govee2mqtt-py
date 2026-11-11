@@ -1,0 +1,17 @@
+# Build-context hygiene (luxarch --playbook build-context-hygiene): every class excluded at EVERY depth.
+**/__pycache__/
+**/*.py[cod]
+**/.env
+**/.env.*
+**/*.env
+**/*credentials.json
+**/*.pem
+**/*.p12
+**/id_rsa*
+**/id_ecdsa*
+**/id_ed25519*
+**/.git
+# Local-only, never shipped: site make config (private registry host), editor/venv, agent state.
+Makefile.local
+.venv/
+.claude/

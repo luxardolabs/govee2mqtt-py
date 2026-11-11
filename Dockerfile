@@ -1,14 +1,32 @@
-FROM python:3.12-slim AS base
+ARG PYTHON_IMAGE=python:3.12-slim
+
+# ── builder: the runtime dependency set, installed FROM poetry.lock (what luxaudit scans is what ships)
+FROM ${PYTHON_IMAGE} AS builder
+ARG POETRY_VERSION=2.4.3
+RUN pip install --no-cache-dir "poetry==${POETRY_VERSION}"
+ENV POETRY_NO_INTERACTION=1 \
+    POETRY_VIRTUALENVS_IN_PROJECT=true \
+    POETRY_CACHE_DIR=/tmp/poetry-cache
+WORKDIR /app
+COPY pyproject.toml poetry.lock README.md ./
+RUN poetry install --only main --no-root && rm -rf "$POETRY_CACHE_DIR"
+COPY src/ src/
+RUN pip --python /app/.venv/bin/python install --no-cache-dir --no-deps .
+
+# ── builder-dev: + the dev extras (pytest, pytest-asyncio, pytest-aiohttp, coverage), from the same lock
+FROM builder AS builder-dev
+RUN poetry install --only main --extras dev --no-root && rm -rf "$POETRY_CACHE_DIR"
+
+# ── production: lean runtime
+FROM ${PYTHON_IMAGE} AS production
 
 RUN groupadd -r govee && useradd -r -g govee -d /app govee
 
 WORKDIR /app
 
-COPY pyproject.toml .
-COPY src/ src/
+COPY --from=builder /app/.venv /app/.venv
 COPY assets/ assets/
-
-RUN pip install --no-cache-dir .
+ENV PATH="/app/.venv/bin:$PATH"
 
 RUN mkdir -p /data && chown govee:govee /data
 VOLUME /data
@@ -20,3 +38,9 @@ ENV GOVEE_CACHE_DIR=/data
 EXPOSE 8056
 
 ENTRYPOINT ["python", "-m", "govee2mqtt"]
+
+# ── test: what `make test` builds (luxarch --emit test-block). Never deployed.
+FROM production AS test
+COPY --from=builder-dev /app/.venv /app/.venv
+COPY tests/ tests/
+ENTRYPOINT []

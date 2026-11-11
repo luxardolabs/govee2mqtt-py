@@ -1,0 +1,3 @@
+# Copy to Makefile.local (gitignored) and fill in the private registry host.
+# The committed Makefile keeps it out of git because this repo is public.
+REGISTRY := docker.<your-private-registry>:5000

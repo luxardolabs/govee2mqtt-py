@@ -1,0 +1,9 @@
+# luxarch key — committed. Shape + facts only (--doc REFERENCE).
+# A deployed, long-running client daemon (Govee cloud/LAN/IoT -> MQTT for Home Assistant):
+# an application, not a pip-installed library (--doc FLEET-LAYOUT-STANDARD), so the collector pack.
+[[target]]
+kind = "collector"
+app = "src/govee2mqtt"
+
+[agents]
+push = "owner"
