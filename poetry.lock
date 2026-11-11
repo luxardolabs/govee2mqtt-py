@@ -1658,4 +1658,4 @@ dev = ["coverage", "pytest", "pytest-aiohttp", "pytest-asyncio"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.14,<4.0"
-content-hash = "1dcdd3c68fa2bad5d4002c6638349e2d77afec044e3e74f2efd6659e114c0944"
+content-hash = "3a6551d833039b98435641c85b8c03133530b56c7744a7379b5a4f222e2d8caf"

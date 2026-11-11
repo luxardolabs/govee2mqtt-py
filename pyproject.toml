@@ -13,7 +13,7 @@ requires-python = ">=3.14,<4.0"
 dependencies = [
     "httpx>=0.28.1",
     "pydantic>=2.14.3",
-    "aiomqtt>=2.5.1",
+    "aiomqtt>=2.5.1,<3",  # 3.0 (alpha out) rewrites messages/tls_params/MqttError: a planned migration, not a re-lock
     "aiohttp>=3.14.5",
     "cryptography>=50.0.2",
     "python-dotenv>=1.2.4",
