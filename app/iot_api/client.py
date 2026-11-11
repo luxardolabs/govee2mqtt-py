@@ -55,13 +55,13 @@ def _build_iot_message(
 
 async def download_amazon_root_ca(ca_path: Path) -> None:
     """Download AmazonRootCA1.pem if not already present."""
-    if ca_path.exists():
+    if await asyncio.to_thread(ca_path.exists):
         return
     logger.info("Downloading Amazon Root CA to %s", ca_path)
     async with httpx.AsyncClient() as client:
         resp = await client.get(AMAZON_ROOT_CA_URL)
         resp.raise_for_status()
-        ca_path.write_bytes(resp.content)
+        await asyncio.to_thread(ca_path.write_bytes, resp.content)
     logger.info("Amazon Root CA downloaded")
 
 

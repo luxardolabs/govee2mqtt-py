@@ -160,10 +160,12 @@ async def start_iot_client(
 
     # Extract P12 → PEM files
     data_dir = Path(config.cache_dir)
-    data_dir.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(data_dir.mkdir, parents=True, exist_ok=True)
     cert_path = data_dir / "iot_cert.pem"
     key_path = data_dir / "iot_key.pem"
-    extract_p12_to_pem(iot_key.p12, iot_key.p12_pass, cert_path, key_path)
+    await asyncio.to_thread(
+        extract_p12_to_pem, iot_key.p12, iot_key.p12_pass, cert_path, key_path
+    )
 
     # Download Amazon Root CA if needed
     ca_path = data_dir / "AmazonRootCA1.pem"
@@ -283,9 +285,7 @@ async def run() -> None:
     router_ref[0] = router
 
     # Start web UI — check working dir first (Docker), then relative to source
-    assets_path = Path("assets")
-    if not assets_path.is_dir():
-        assets_path = Path(__file__).resolve().parent.parent / "assets"
+    assets_path = await asyncio.to_thread(_resolve_assets_path)
     web_runner = await start_web_server(
         state_manager, router, config.http_port, assets_path
     )
@@ -317,6 +317,14 @@ async def run() -> None:
             await lan_client.stop()
         await api_client.close()
         await mqtt.disconnect()
+
+
+def _resolve_assets_path() -> Path:
+    """The web UI's assets dir: ./assets (the Docker WORKDIR) first, else beside the source tree."""
+    assets_path = Path("assets")
+    if not assets_path.is_dir():
+        assets_path = Path(__file__).resolve().parent.parent / "assets"
+    return assets_path
 
 
 def main() -> None:
