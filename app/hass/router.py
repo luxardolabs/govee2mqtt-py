@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from typing import Any
 
 from app.device.device import Device
 from app.hass.button import (
@@ -96,13 +97,13 @@ class HassRouter:
         # Track registered entities per device: {device_id: {entity_type: [instances]}}
         self._registrations: dict[str, dict[str, list[str]]] = {}
         # Track work mode metadata per device for state publishing
-        self._work_mode_info: dict[str, list[dict]] = {}
+        self._work_mode_info: dict[str, list[dict[str, Any]]] = {}
         # Track humidifier mode names per device
         self._humidifier_modes: dict[str, list[str]] = {}
         # Track humidifier humidity range per device
         self._humidity_ranges: dict[str, tuple[int | None, int | None]] = {}
         # Track temperature instances per device
-        self._temperature_info: dict[str, list[dict]] = {}
+        self._temperature_info: dict[str, list[dict[str, Any]]] = {}
 
     # ------------------------------------------------------------------
     # Registration
@@ -273,7 +274,7 @@ class HassRouter:
         parsed = ParsedWorkMode.from_capability(cap)
         parsed.adjust_for_device(device.sku)
 
-        wm_infos: list[dict] = []
+        wm_infos: list[dict[str, Any]] = []
         for mode in parsed.modes.values():
             cr = mode.contiguous_value_range()
 

@@ -12,6 +12,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import aiomqtt
 import httpx
@@ -39,10 +40,13 @@ def _ms_timestamp() -> str:
 
 
 def _build_iot_message(
-    cmd: str, data: dict | None = None, cmd_version: int = 0, msg_type: int = 1
+    cmd: str,
+    data: dict[str, Any] | None = None,
+    cmd_version: int = 0,
+    msg_type: int = 1,
 ) -> str:
     """Build an IoT MQTT command message."""
-    msg: dict = {
+    msg: dict[str, Any] = {
         "cmd": cmd,
         "cmdVersion": cmd_version,
         "transaction": f"v_{_ms_timestamp()}000",
@@ -114,7 +118,7 @@ class IotClient:
         self._account_id = account_id
         self._account_topic = account_topic
         self._client: aiomqtt.Client | None = None
-        self._listener_task: asyncio.Task | None = None
+        self._listener_task: asyncio.Task[None] | None = None
         self._on_state_update: OnIotStateUpdate | None = None
         self._running = False
 

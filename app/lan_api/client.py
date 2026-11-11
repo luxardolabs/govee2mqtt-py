@@ -76,7 +76,7 @@ class LanClient:
         self._sender_sock: socket.socket | None = None
 
         # Discovery
-        self._discovery_task: asyncio.Task | None = None
+        self._discovery_task: asyncio.Task[None] | None = None
         self._on_device_discovered: OnDeviceDiscovered | None = None
         self._known_devices: dict[str, LanDevice] = {}  # device_id -> LanDevice
         self._backoff = _INITIAL_BACKOFF
@@ -236,7 +236,7 @@ class LanClient:
         elif cmd == "devStatus":
             self._handle_status_response(payload, sender_ip)
 
-    async def _handle_scan_response(self, data: dict, sender_ip: str) -> None:
+    async def _handle_scan_response(self, data: dict[str, Any], sender_ip: str) -> None:
         """Process a scan response — register device and notify callback."""
         lan_dev = LanDevice.from_scan_response(data, sender_ip)
         if not lan_dev.device:
@@ -253,7 +253,7 @@ class LanClient:
                     "Error in discovery callback for %s: %s", lan_dev.device, exc
                 )
 
-    def _handle_status_response(self, data: dict, sender_ip: str) -> None:
+    def _handle_status_response(self, data: dict[str, Any], sender_ip: str) -> None:
         """Parse devStatus and deliver to any waiter for this IP."""
         status = LanDeviceStatus.from_status_response(data)
         queue = self._status_waiters.get(sender_ip)

@@ -6,6 +6,8 @@ import json
 import uuid
 from pathlib import Path
 
+import pytest
+
 from app.undoc_api.models import (
     IotKey,
     LoginAccountResponse,
@@ -103,6 +105,29 @@ class TestUndocDeviceEntry:
         }
         entry = UndocDeviceEntry.model_validate(data)
         assert entry.device_ext.get_topic() == "GD/"
+
+    @pytest.mark.parametrize(
+        "settings",
+        ['"just a string"', "[1, 2]", "42", "null", '{"topic": 7}', '{"topic": ""}'],
+        ids=[
+            "json-string",
+            "json-list",
+            "json-number",
+            "json-null",
+            "non-str-topic",
+            "empty",
+        ],
+    )
+    def test_get_topic_non_object_settings_is_none(self, settings):
+        """deviceSettings that is valid JSON but not an object with a str topic yields no topic."""
+        data = {
+            "device": "47:13:CF:00:00:00:00:25",
+            "deviceExt": {"deviceSettings": settings},
+            "deviceName": "Test",
+            "sku": "H6072",
+        }
+        entry = UndocDeviceEntry.model_validate(data)
+        assert entry.device_ext.get_topic() is None
 
     def test_get_topic_missing(self):
         data = {

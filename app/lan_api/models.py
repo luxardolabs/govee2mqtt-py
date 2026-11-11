@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Any
 
 from app.device.state import DeviceColor
 
@@ -27,7 +28,7 @@ class LanDevice:
     wifi_version_soft: str = ""
 
     @classmethod
-    def from_scan_response(cls, data: dict, sender_ip: str) -> LanDevice:
+    def from_scan_response(cls, data: dict[str, Any], sender_ip: str) -> LanDevice:
         """Parse a scan response ``data`` dict.
 
         Some devices omit the ``ip`` field — fall back to *sender_ip* (the
@@ -55,7 +56,7 @@ class LanDeviceStatus:
     color_temperature_kelvin: int
 
     @classmethod
-    def from_status_response(cls, data: dict) -> LanDeviceStatus:
+    def from_status_response(cls, data: dict[str, Any]) -> LanDeviceStatus:
         """Parse a ``devStatus`` response ``data`` dict.
 
         ``onOff`` can be int (0/1) or bool — handle both.
@@ -83,7 +84,7 @@ class LanDeviceStatus:
 # ---------------------------------------------------------------------------
 
 
-def _encode(msg: dict) -> bytes:
+def _encode(msg: dict[str, Any]) -> bytes:
     return json.dumps(msg, separators=(",", ":")).encode("utf-8")
 
 
@@ -132,7 +133,7 @@ def build_color_temperature_command(kelvin: int) -> bytes:
     )
 
 
-def parse_lan_message(data: bytes) -> tuple[str, dict] | None:
+def parse_lan_message(data: bytes) -> tuple[str, dict[str, Any]] | None:
     """Parse a raw UDP datagram into ``(cmd, data_dict)`` or *None*."""
     try:
         msg = json.loads(data.decode("utf-8"))

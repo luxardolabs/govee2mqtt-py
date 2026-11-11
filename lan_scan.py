@@ -18,6 +18,7 @@ import socket
 import struct
 import sys
 import time
+from typing import Any
 
 MULTICAST_GROUP = "239.255.255.250"
 SCAN_PORT = 4001
@@ -87,7 +88,7 @@ def send_scan_packets(sender: socket.socket) -> list[str]:
     return targets
 
 
-def format_color(color: dict | None) -> str:
+def format_color(color: dict[str, Any] | None) -> str:
     if not color:
         return "?"
     r, g, b = color.get("r", 0), color.get("g", 0), color.get("b", 0)
@@ -123,7 +124,7 @@ def main() -> None:
     out(f"  Scan targets: {', '.join(targets)}")
     out()
 
-    devices: dict[str, dict] = {}
+    devices: dict[str, dict[str, Any]] = {}
     deadline = time.monotonic() + timeout
     next_scan = time.monotonic() + 2  # rescan every 2s
 

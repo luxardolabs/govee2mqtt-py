@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.device.state import DeviceColor
 
@@ -17,12 +17,8 @@ class IotDeviceStatus:
 
     on: bool = False
     brightness: int = 0
-    color: DeviceColor = None  # type: ignore[assignment]
+    color: DeviceColor = field(default_factory=DeviceColor)
     color_temperature_kelvin: int = 0
-
-    def __post_init__(self) -> None:
-        if self.color is None:
-            self.color = DeviceColor()
 
 
 @dataclass

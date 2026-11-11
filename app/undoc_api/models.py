@@ -50,12 +50,14 @@ class UndocDeviceExt(BaseModel):
         """Extract the MQTT topic from the deviceSettings JSON string."""
         try:
             settings = json.loads(self.device_settings)
-            topic = settings.get("topic")
-            if topic:
-                return topic
         except json.JSONDecodeError, TypeError:
-            pass
-        return None
+            return None
+        # Valid JSON is not necessarily an object (a string, list, number or null would make
+        # `.get` raise AttributeError and abort the whole undoc device enumeration).
+        if not isinstance(settings, dict):
+            return None
+        topic = settings.get("topic")
+        return topic if isinstance(topic, str) and topic else None
 
 
 # Forward ref resolution

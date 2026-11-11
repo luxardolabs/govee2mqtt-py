@@ -65,8 +65,22 @@ def _light(
     )
 
 
-def _lan_light(sku: str, icon: str = BULB, **kwargs: object) -> Quirk:
-    return _light(sku, icon, lan=True, **kwargs)  # type: ignore[arg-type]
+def _lan_light(
+    sku: str,
+    icon: str = BULB,
+    *,
+    color_temp_range: tuple[int, int] | None = (2000, 9000),
+    broken: bool = False,
+    ble_only: bool = False,
+) -> Quirk:
+    return _light(
+        sku,
+        icon,
+        color_temp_range=color_temp_range,
+        lan=True,
+        broken=broken,
+        ble_only=ble_only,
+    )
 
 
 # ---------------------------------------------------------------------------

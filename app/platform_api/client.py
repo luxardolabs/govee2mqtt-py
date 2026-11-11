@@ -27,6 +27,16 @@ SERVER = "https://openapi.api.govee.com"
 TIMEOUT = 60.0
 
 
+def _json_object(resp: httpx.Response, path: str) -> dict[str, Any]:
+    """The response body as a JSON object; every Platform API endpoint answers with one."""
+    data = resp.json()
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"Govee Platform API {path} returned {type(data).__name__}, not a JSON object"
+        )
+    return data
+
+
 class GoveeApiClient:
     """Async REST client for the Govee Platform API."""
 
@@ -48,12 +58,12 @@ class GoveeApiClient:
     async def _get(self, path: str) -> dict[str, Any]:
         resp = await self._client.get(path)
         resp.raise_for_status()
-        return resp.json()
+        return _json_object(resp, path)
 
     async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         resp = await self._client.post(path, json=body)
         resp.raise_for_status()
-        return resp.json()
+        return _json_object(resp, path)
 
     @staticmethod
     def _request_id() -> str:
