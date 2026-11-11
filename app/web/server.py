@@ -98,7 +98,7 @@ def _request_guard(
 
     A mutating call must be a POST with a JSON body: a cross-site page cannot send
     `Content-Type: application/json` without a CORS preflight, which this server never grants,
-    so an <img>, link or <form> on another site can no longer drive the devices.
+    so an <img>, link or <form> on another site cannot drive the devices.
     """
 
     @web.middleware

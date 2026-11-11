@@ -18,7 +18,7 @@ class TestExtractP12ToPem:
 
         legacy=True writes the PBES1 SHA1-3DES + SHA1-MAC form that older OpenSSL / Java keystores
         (and possibly Govee's IoT cert bundle) emit — so a cryptography/OpenSSL upgrade that drops
-        legacy PKCS#12 decryption fails here instead of only at runtime.
+        legacy PKCS#12 decryption fails this test.
         """
         import datetime
 

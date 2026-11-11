@@ -34,23 +34,11 @@ Govee Devices ◄── LAN API (UDP multicast) ──────────�
 git clone https://github.com/luxardolabs/govee2mqtt-py.git
 cd govee2mqtt-py
 cp .env.example .env
-# Edit .env with your Govee API key and MQTT broker settings
+# Edit .env: your Govee API key and MQTT broker, plus REGISTRY / TAG (the released image to run)
 docker compose up -d
 ```
 
-The container runs with `network_mode: host` so LAN discovery can reach devices on your local network.
-
-### Manual (venv)
-
-```bash
-git clone https://github.com/luxardolabs/govee2mqtt-py.git
-cd govee2mqtt-py
-python3 -m venv .venv
-.venv/bin/pip install -e .
-cp .env.example .env
-# Edit .env with your settings
-.venv/bin/python -m app.main
-```
+The container runs with `network_mode: host` so LAN discovery can reach devices on your local network. It runs on Python 3.14 in the image; nothing is installed on the host.
 
 ## Configuration
 
