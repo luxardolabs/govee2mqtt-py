@@ -6,7 +6,7 @@ Server: https://openapi.api.govee.com
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 # ---------------------------------------------------------------------------
 
 
-class DeviceType(str, Enum):
+class DeviceType(StrEnum):
     LIGHT = "devices.types.light"
     AIR_PURIFIER = "devices.types.air_purifier"
     THERMOMETER = "devices.types.thermometer"
@@ -39,7 +39,7 @@ class DeviceType(str, Enum):
         return member
 
 
-class DeviceCapabilityKind(str, Enum):
+class DeviceCapabilityKind(StrEnum):
     ON_OFF = "devices.capabilities.on_off"
     TOGGLE = "devices.capabilities.toggle"
     RANGE = "devices.capabilities.range"
