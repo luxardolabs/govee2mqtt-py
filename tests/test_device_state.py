@@ -2,10 +2,10 @@
 
 import time
 
-from govee2mqtt.device.device import Device
-from govee2mqtt.device.state import DeviceColor
-from govee2mqtt.lan_api.models import LanDevice, LanDeviceStatus
-from govee2mqtt.platform_api.models import (
+from app.device.device import Device
+from app.device.state import DeviceColor
+from app.lan_api.models import LanDevice, LanDeviceStatus
+from app.platform_api.models import (
     DeviceCapabilityKind,
     DeviceCapabilityState,
     DeviceType,

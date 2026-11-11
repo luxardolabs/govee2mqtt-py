@@ -10,7 +10,7 @@ ENV POETRY_NO_INTERACTION=1 \
 WORKDIR /app
 COPY pyproject.toml poetry.lock README.md ./
 RUN poetry install --only main --no-root && rm -rf "$POETRY_CACHE_DIR"
-COPY src/ src/
+COPY app/ app/
 RUN pip --python /app/.venv/bin/python install --no-cache-dir --no-deps .
 
 # ── builder-dev: + the dev extras (pytest, pytest-asyncio, pytest-aiohttp, coverage), from the same lock
@@ -37,7 +37,10 @@ ENV GOVEE_CACHE_DIR=/data
 
 EXPOSE 8056
 
-ENTRYPOINT ["python", "-m", "govee2mqtt"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+    CMD ["python", "-m", "app.health.check"]
+
+ENTRYPOINT ["python", "-m", "app.main"]
 
 # ── test: what `make test` builds (luxarch --emit test-block). Never deployed.
 FROM production AS test

@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from govee2mqtt.device.device import Device
-from govee2mqtt.device.state import DeviceColor, DeviceState
-from govee2mqtt.lan_api.models import LanDevice
-from govee2mqtt.platform_api.models import (
+from app.device.device import Device
+from app.device.state import DeviceColor, DeviceState
+from app.lan_api.models import LanDevice
+from app.platform_api.models import (
     DeviceCapability,
     DeviceCapabilityKind,
     DeviceParameters,
@@ -16,7 +16,7 @@ from govee2mqtt.platform_api.models import (
     EnumOption,
     HttpDeviceInfo,
 )
-from govee2mqtt.web.server import (
+from app.web.server import (
     STATE_MANAGER_KEY,
     _build_app,
     device_to_json,

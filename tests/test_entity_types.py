@@ -1,20 +1,20 @@
 """Tests for switch, sensor, button, and select entity types."""
 
-from govee2mqtt.device.device import Device
-from govee2mqtt.hass.button import build_request_data_button_config
-from govee2mqtt.hass.select import build_scene_select_config
-from govee2mqtt.hass.sensor import (
+from app.device.device import Device
+from app.hass.button import build_request_data_button_config
+from app.hass.select import build_scene_select_config
+from app.hass.sensor import (
     build_property_sensor_config,
     build_property_sensor_state,
     build_status_sensor_config,
     build_status_sensor_state,
 )
-from govee2mqtt.hass.switch import (
+from app.hass.switch import (
     build_switch_discovery_config,
     build_switch_state_payload,
     camel_case_to_display,
 )
-from govee2mqtt.platform_api.models import (
+from app.platform_api.models import (
     DeviceCapability,
     DeviceCapabilityKind,
     DeviceCapabilityState,

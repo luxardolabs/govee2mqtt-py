@@ -1376,7 +1376,7 @@ gitleaks-commit-msg: ## secret + denylist scan of the commit MESSAGE being writt
 # No backing service: the suite is pure in-process (no DB, no broker) — TEST_SERVICES empty.
 TEST_SERVICES :=
 TEST_ENV      :=
-TEST_COV      := govee2mqtt
+TEST_COV      := app
 
 # luxarch:build-core asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit build-core`.
 # ── Build core: the image names, where each is built from, and the quoting every block splices with ──

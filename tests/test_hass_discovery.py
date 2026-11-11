@@ -1,12 +1,12 @@
 """Test HA discovery config generation."""
 
-from govee2mqtt.device.device import Device
-from govee2mqtt.hass.discovery import kelvin_to_mired, mired_to_kelvin
-from govee2mqtt.hass.light import (
+from app.device.device import Device
+from app.hass.discovery import kelvin_to_mired, mired_to_kelvin
+from app.hass.light import (
     build_light_discovery_config,
     build_light_state_payload,
 )
-from govee2mqtt.platform_api.models import (
+from app.platform_api.models import (
     DeviceCapability,
     DeviceCapabilityKind,
     DeviceCapabilityState,

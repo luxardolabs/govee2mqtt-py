@@ -4,34 +4,34 @@ segment brightness, and temperature scale entities."""
 import json
 from pathlib import Path
 
-from govee2mqtt.device.device import Device
-from govee2mqtt.hass.button import build_work_mode_preset_button_config
-from govee2mqtt.hass.humidifier import (
+from app.device.device import Device
+from app.hass.button import build_work_mode_preset_button_config
+from app.hass.humidifier import (
     build_humidifier_discovery_config,
     build_humidifier_state_payload,
     build_humidifier_target_payload,
     get_humidity_range,
 )
-from govee2mqtt.hass.light import (
+from app.hass.light import (
     build_segment_light_discovery_config,
     get_segment_brightness_range,
     get_segment_range,
 )
-from govee2mqtt.hass.number import (
+from app.hass.number import (
     build_number_discovery_config,
     build_number_state_payload,
 )
-from govee2mqtt.hass.select import (
+from app.hass.select import (
     build_work_mode_select_config,
     build_work_mode_select_state,
 )
-from govee2mqtt.hass.sensor import build_property_sensor_config
-from govee2mqtt.hass.temperature import (
+from app.hass.sensor import build_property_sensor_config
+from app.hass.temperature import (
     build_temperature_number_config,
     build_temperature_state_payload,
     parse_temperature_constraints,
 )
-from govee2mqtt.platform_api.models import (
+from app.platform_api.models import (
     ArraySize,
     DeviceCapability,
     DeviceCapabilityKind,

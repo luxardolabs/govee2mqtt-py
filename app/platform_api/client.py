@@ -1,0 +1,368 @@
+"""REST client for the Govee Platform API v1.
+
+Server: https://openapi.api.govee.com
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from typing import Any
+
+import httpx
+
+from app.platform_api.models import (
+    DeviceCapability,
+    DeviceCapabilityKind,
+    GetDeviceScenesResponse,
+    GetDevicesResponse,
+    GetDeviceStateResponse,
+    HttpDeviceInfo,
+    HttpDeviceState,
+)
+
+logger = logging.getLogger(__name__)
+
+SERVER = "https://openapi.api.govee.com"
+TIMEOUT = 60.0
+
+
+class GoveeApiClient:
+    """Async REST client for the Govee Platform API."""
+
+    def __init__(self, api_key: str) -> None:
+        self._api_key = api_key
+        self._client = httpx.AsyncClient(
+            base_url=SERVER,
+            headers={"Govee-API-Key": api_key},
+            timeout=TIMEOUT,
+        )
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+    # ------------------------------------------------------------------
+    # Low-level helpers
+    # ------------------------------------------------------------------
+
+    async def _get(self, path: str) -> dict[str, Any]:
+        resp = await self._client.get(path)
+        resp.raise_for_status()
+        return resp.json()
+
+    async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        resp = await self._client.post(path, json=body)
+        resp.raise_for_status()
+        return resp.json()
+
+    @staticmethod
+    def _request_id() -> str:
+        return str(uuid.uuid4())
+
+    # ------------------------------------------------------------------
+    # Device list
+    # ------------------------------------------------------------------
+
+    async def get_devices(self) -> list[HttpDeviceInfo]:
+        data = await self._get("/router/api/v1/user/devices")
+        parsed = GetDevicesResponse.model_validate(data)
+        return parsed.data
+
+    # ------------------------------------------------------------------
+    # Device state
+    # ------------------------------------------------------------------
+
+    async def get_device_state(self, device: HttpDeviceInfo) -> HttpDeviceState:
+        data = await self._post(
+            "/router/api/v1/device/state",
+            {
+                "requestId": self._request_id(),
+                "payload": {"sku": device.sku, "device": device.device},
+            },
+        )
+        parsed = GetDeviceStateResponse.model_validate(data)
+        return parsed.payload
+
+    # ------------------------------------------------------------------
+    # Device control
+    # ------------------------------------------------------------------
+
+    async def control_device(
+        self,
+        device: HttpDeviceInfo,
+        capability: DeviceCapability,
+        value: Any,
+    ) -> dict[str, Any]:
+        data = await self._post(
+            "/router/api/v1/device/control",
+            {
+                "requestId": self._request_id(),
+                "payload": {
+                    "sku": device.sku,
+                    "device": device.device,
+                    "capability": {
+                        "type": capability.kind.value,
+                        "instance": capability.instance,
+                        "value": value,
+                    },
+                },
+            },
+        )
+        logger.info("control_device result: %s", data)
+        return data
+
+    # ------------------------------------------------------------------
+    # Scenes
+    # ------------------------------------------------------------------
+
+    async def get_device_scenes(self, device: HttpDeviceInfo) -> list[DeviceCapability]:
+        if not device.supports_dynamic_scenes():
+            return []
+        data = await self._post(
+            "/router/api/v1/device/scenes",
+            {
+                "requestId": self._request_id(),
+                "payload": {"sku": device.sku, "device": device.device},
+            },
+        )
+        parsed = GetDeviceScenesResponse.model_validate(data)
+        return parsed.payload.capabilities
+
+    async def get_device_diy_scenes(
+        self, device: HttpDeviceInfo
+    ) -> list[DeviceCapability]:
+        if not device.supports_dynamic_scenes():
+            return []
+        data = await self._post(
+            "/router/api/v1/device/diy-scenes",
+            {
+                "requestId": self._request_id(),
+                "payload": {"sku": device.sku, "device": device.device},
+            },
+        )
+        parsed = GetDeviceScenesResponse.model_validate(data)
+        return parsed.payload.capabilities
+
+    async def list_scene_names(self, device: HttpDeviceInfo) -> list[str]:
+        """Return a sorted, deduplicated list of scene names for a device."""
+        result: list[str] = []
+
+        all_caps: list[DeviceCapability] = []
+        all_caps.extend(device.capabilities)
+        try:
+            all_caps.extend(await self.get_device_scenes(device))
+        except Exception as exc:
+            logger.warning("get_device_scenes failed: %s", exc)
+        try:
+            all_caps.extend(await self.get_device_diy_scenes(device))
+        except Exception as exc:
+            logger.warning("get_device_diy_scenes failed: %s", exc)
+
+        for cap in all_caps:
+            if cap.kind not in (
+                DeviceCapabilityKind.DYNAMIC_SCENE,
+                DeviceCapabilityKind.DYNAMIC_SETTING,
+                DeviceCapabilityKind.MODE,
+            ):
+                continue
+            if cap.parameters and cap.parameters.options:
+                for opt in cap.parameters.options:
+                    result.append(opt.name)
+
+        # Add music modes
+        music_cap = device.capability_by_instance("musicMode")
+        if music_cap and music_cap.parameters and music_cap.parameters.fields:
+            for f in music_cap.parameters.fields:
+                if f.field_name == "musicMode" and f.options:
+                    for opt in f.options:
+                        result.append(f"Music: {opt.name}")
+
+        # Deduplicate preserving order, then sort
+        seen: set[str] = set()
+        unique: list[str] = []
+        for name in result:
+            if name not in seen:
+                seen.add(name)
+                unique.append(name)
+        unique.sort()
+
+        # Prepend empty string (represents "no scene")
+        if unique:
+            unique.insert(0, "")
+
+        return unique
+
+    # ------------------------------------------------------------------
+    # Convenience control methods
+    # ------------------------------------------------------------------
+
+    async def set_toggle_state(
+        self, device: HttpDeviceInfo, instance: str, on: bool
+    ) -> dict[str, Any]:
+        """Set any Toggle/OnOff capability by instance name."""
+        cap = device.capability_by_instance(instance)
+        if not cap:
+            raise ValueError(f"Device has no {instance} capability")
+        value = cap.enum_parameter_by_name("on" if on else "off")
+        if value is None:
+            raise ValueError(f"{instance} has no on/off options")
+        return await self.control_device(device, cap, value)
+
+    async def set_power_state(self, device: HttpDeviceInfo, on: bool) -> dict[str, Any]:
+        cap = device.capability_by_instance("powerSwitch")
+        if not cap:
+            raise ValueError("Device has no powerSwitch capability")
+        value = cap.enum_parameter_by_name("on" if on else "off")
+        if value is None:
+            raise ValueError("powerSwitch has no on/off options")
+        return await self.control_device(device, cap, value)
+
+    async def set_brightness(
+        self, device: HttpDeviceInfo, percent: int
+    ) -> dict[str, Any]:
+        cap = device.capability_by_instance("brightness")
+        if not cap:
+            raise ValueError("Device has no brightness capability")
+        if cap.parameters and cap.parameters.range:
+            percent = max(
+                cap.parameters.range.min, min(cap.parameters.range.max, percent)
+            )
+        return await self.control_device(device, cap, percent)
+
+    async def set_color_rgb(
+        self, device: HttpDeviceInfo, r: int, g: int, b: int
+    ) -> dict[str, Any]:
+        cap = device.capability_by_instance("colorRgb")
+        if not cap:
+            raise ValueError("Device has no colorRgb capability")
+        packed = (r << 16) | (g << 8) | b
+        return await self.control_device(device, cap, packed)
+
+    async def set_color_temperature(
+        self, device: HttpDeviceInfo, kelvin: int
+    ) -> dict[str, Any]:
+        cap = device.capability_by_instance("colorTemperatureK")
+        if not cap:
+            raise ValueError("Device has no colorTemperatureK capability")
+        if cap.parameters and cap.parameters.range:
+            kelvin = max(
+                cap.parameters.range.min, min(cap.parameters.range.max, kelvin)
+            )
+        return await self.control_device(device, cap, kelvin)
+
+    async def set_scene_by_name(
+        self, device: HttpDeviceInfo, scene: str
+    ) -> dict[str, Any]:
+        if not scene:
+            raise ValueError("Cannot set scene to empty string")
+
+        # Check for music mode
+        if scene.startswith("Music: "):
+            music_mode_name = scene[7:]  # len("Music: ") == 7
+            music_cap = device.capability_by_instance("musicMode")
+            if music_cap:
+                field = music_cap.struct_field_by_name("musicMode")
+                if field and field.options:
+                    for opt in field.options:
+                        if opt.name == music_mode_name:
+                            value = {
+                                "musicMode": opt.value,
+                                "sensitivity": 100,
+                                "autoColor": 1,
+                            }
+                            return await self.control_device(device, music_cap, value)
+
+        # Search scene capabilities
+        all_caps: list[DeviceCapability] = list(device.capabilities)
+        try:
+            all_caps.extend(await self.get_device_scenes(device))
+        except Exception:
+            logger.warning(
+                "Fetching scenes for %s failed; searching without them",
+                device.sku,
+                exc_info=True,
+            )
+        try:
+            all_caps.extend(await self.get_device_diy_scenes(device))
+        except Exception:
+            logger.warning(
+                "Fetching DIY scenes for %s failed; searching without them",
+                device.sku,
+                exc_info=True,
+            )
+
+        for cap in all_caps:
+            if cap.kind not in (
+                DeviceCapabilityKind.DYNAMIC_SCENE,
+                DeviceCapabilityKind.DYNAMIC_SETTING,
+                DeviceCapabilityKind.MODE,
+            ):
+                continue
+            if cap.parameters and cap.parameters.options:
+                for opt in cap.parameters.options:
+                    if opt.name.lower() == scene.lower():
+                        return await self.control_device(device, cap, opt.value)
+
+        raise ValueError(f"Scene '{scene}' not available for this device")
+
+    async def set_work_mode(
+        self, device: HttpDeviceInfo, work_mode: int, value: int
+    ) -> dict[str, Any]:
+        """Set a work mode with a value (for number sliders, humidifier modes, etc)."""
+        cap = device.capability_by_instance("workMode")
+        if not cap:
+            raise ValueError("Device has no workMode capability")
+        return await self.control_device(
+            device, cap, {"workMode": work_mode, "modeValue": value}
+        )
+
+    async def set_humidity(
+        self, device: HttpDeviceInfo, percent: int
+    ) -> dict[str, Any]:
+        """Set target humidity percentage."""
+        cap = device.capability_by_instance("humidity")
+        if not cap:
+            raise ValueError("Device has no humidity capability")
+        if cap.parameters and cap.parameters.range:
+            percent = max(
+                cap.parameters.range.min, min(cap.parameters.range.max, percent)
+            )
+        return await self.control_device(device, cap, percent)
+
+    async def set_target_temperature(
+        self, device: HttpDeviceInfo, instance: str, value: int
+    ) -> dict[str, Any]:
+        """Set target temperature for a TEMPERATURE_SETTING capability."""
+        cap = device.capability_by_instance(instance)
+        if not cap:
+            raise ValueError(f"Device has no {instance} capability")
+        return await self.control_device(device, cap, value)
+
+    async def set_segment_rgb(
+        self, device: HttpDeviceInfo, segment: int, r: int, g: int, b: int
+    ) -> dict[str, Any]:
+        """Set RGB color for a single segment on an addressable LED strip."""
+        cap = device.capability_by_instance("segmentedColorRgb")
+        if not cap:
+            raise ValueError("Device has no segmentedColorRgb capability")
+        packed = (r << 16) | (g << 8) | b
+        return await self.control_device(
+            device, cap, {"segment": [segment], "rgb": packed}
+        )
+
+    async def set_segment_brightness(
+        self, device: HttpDeviceInfo, segment: int, percent: int
+    ) -> dict[str, Any]:
+        """Set brightness for a single segment on an addressable LED strip."""
+        cap = device.capability_by_instance("segmentedBrightness")
+        if not cap:
+            raise ValueError("Device has no segmentedBrightness capability")
+        # Validate against brightness range if available
+        if cap.parameters and cap.parameters.fields:
+            for f in cap.parameters.fields:
+                if f.field_name == "brightness" and f.range is not None:
+                    percent = max(f.range.min, min(f.range.max, percent))
+                    break
+        return await self.control_device(
+            device, cap, {"segment": [segment], "brightness": percent}
+        )

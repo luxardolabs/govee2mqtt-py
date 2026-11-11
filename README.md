@@ -49,7 +49,7 @@ python3 -m venv .venv
 .venv/bin/pip install -e .
 cp .env.example .env
 # Edit .env with your settings
-.venv/bin/python -m govee2mqtt
+.venv/bin/python -m app.main
 ```
 
 ## Configuration
@@ -107,23 +107,19 @@ python3 lan_scan.py 10  # scan for 10 seconds
 
 ## Development
 
+Every check runs in Docker; `make check` is the one gate (lint, mypy, tests, architecture, dependency CVEs, secret scan). The fleet guard images live in a private registry: copy `Makefile.local.example` to `Makefile.local` and set `REGISTRY`.
+
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -e ".[dev]"
-
-# Run tests
-.venv/bin/pytest tests/ -v
-
-# Lint
-.venv/bin/pip install ruff
-.venv/bin/ruff check src/ tests/
+make check    # the full gate
+make test     # the suite, in the image's test stage, with the coverage ratchet
+make format   # the canonical formatter (never a bare `ruff format`)
 ```
 
 ## Project Structure
 
 ```
-src/govee2mqtt/
-├── __main__.py              # Entry point: startup, polling, MQTT loop
+app/
+├── main.py                  # Entry point: startup, polling, MQTT loop
 ├── config.py                # Env vars with _FILE Docker secret support
 ├── cache.py                 # SQLite async cache
 ├── platform_api/            # Govee Platform API v1 (REST)
@@ -158,6 +154,8 @@ src/govee2mqtt/
 │   ├── humidifier.py        # Humidifier entity
 │   ├── temperature.py       # Temperature number entity
 │   └── work_mode.py         # Work mode parser
+├── health/                  # Container healthcheck
+│   └── check.py             # python -m app.health.check (Dockerfile HEALTHCHECK)
 └── web/                     # Web UI
     └── server.py            # aiohttp REST API + static serving
 ```

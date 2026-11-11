@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from govee2mqtt.iot_api.client import extract_p12_to_pem
+from app.iot_api.client import extract_p12_to_pem
 
 
 class TestExtractP12ToPem:

@@ -33,7 +33,7 @@ dev = [
 ]
 
 [project.scripts]
-govee2mqtt-py = "govee2mqtt.__main__:main"
+govee2mqtt-py = "app.main:main"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+include = ["app*"]

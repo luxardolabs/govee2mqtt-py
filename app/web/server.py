@@ -1,0 +1,220 @@
+"""Web UI: aiohttp REST API + static file serving."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+from aiohttp import web
+
+from app.device.device import Device
+from app.hass.router import HassRouter
+from app.service.state_manager import StateManager
+
+# Typed application keys (aiohttp >=3.9): a str key raises NotAppKeyWarning and loses the value type.
+STATE_MANAGER_KEY = web.AppKey("state_manager", StateManager)
+ROUTER_KEY = web.AppKey("router", HassRouter)
+
+logger = logging.getLogger(__name__)
+
+
+def device_to_json(device: Device) -> dict[str, Any]:
+    """Serialize a device to the JSON shape used by the API."""
+    state = device.device_state()
+    ip = device.lan_device.ip if device.lan_device else None
+
+    result: dict[str, Any] = {
+        "sku": device.sku,
+        "id": device.id,
+        "name": device.name(),
+        "ip": ip,
+        "has_lan": device.has_lan,
+        "state": None,
+    }
+
+    if state is not None:
+        result["state"] = {
+            "on": state.on,
+            "brightness": state.brightness,
+            "color": {"r": state.color.r, "g": state.color.g, "b": state.color.b},
+            "kelvin": state.kelvin,
+            "scene": state.scene,
+            "source": state.source,
+            "updated": state.updated.isoformat(),
+        }
+
+    return result
+
+
+def parse_color_hex(hex_str: str) -> tuple[int, int, int]:
+    """Parse a hex color string (with or without #) into (r, g, b).
+
+    Raises ValueError on invalid input.
+    """
+    hex_str = hex_str.lstrip("#")
+    if len(hex_str) != 6:
+        raise ValueError(f"Invalid hex color: must be 6 hex digits, got '{hex_str}'")
+    try:
+        r = int(hex_str[0:2], 16)
+        g = int(hex_str[2:4], 16)
+        b = int(hex_str[4:6], 16)
+    except ValueError:
+        raise ValueError(f"Invalid hex color: '{hex_str}' contains non-hex characters")
+    return r, g, b
+
+
+def _build_app(
+    state_manager: StateManager,
+    router: HassRouter,
+    assets_path: Path,
+) -> web.Application:
+    """Build the aiohttp application with all routes."""
+    app = web.Application()
+
+    # Store references for handlers
+    app[STATE_MANAGER_KEY] = state_manager
+    app[ROUTER_KEY] = router
+
+    # API routes
+    app.router.add_get("/", handle_root)
+    app.router.add_get("/api/devices", handle_devices)
+    app.router.add_get("/api/device/{id}/scenes", handle_device_scenes)
+    app.router.add_get("/api/device/{id}/power/{action}", handle_power)
+    app.router.add_get("/api/device/{id}/brightness/{level}", handle_brightness)
+    app.router.add_get("/api/device/{id}/colortemp/{kelvin}", handle_colortemp)
+    app.router.add_get("/api/device/{id}/color/{hex}", handle_color)
+    app.router.add_get("/api/device/{id}/scene/{scene}", handle_scene)
+
+    # Static files (assets/)
+    if assets_path.is_dir():
+        app.router.add_static("/", assets_path, show_index=False)
+
+    return app
+
+
+def _resolve_device(request: web.Request) -> Device:
+    """Resolve a device from the URL {id} parameter. Raises 404 if not found."""
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    device_id = request.match_info["id"]
+    device = sm.resolve_device(device_id)
+    if device is None:
+        raise web.HTTPNotFound(text=f"Device not found: {device_id}")
+    return device
+
+
+async def handle_root(request: web.Request) -> web.Response:
+    raise web.HTTPFound("/index.html")
+
+
+async def handle_devices(request: web.Request) -> web.Response:
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    devices = sorted(sm.all_devices(), key=lambda d: d.name().lower())
+    data = [device_to_json(d) for d in devices]
+    return web.json_response(data)
+
+
+async def handle_device_scenes(request: web.Request) -> web.Response:
+    device = _resolve_device(request)
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    try:
+        if device.http_device_info is None:
+            return web.json_response([])
+        scenes = await sm.api_client.list_scene_names(device.http_device_info)
+        return web.json_response(scenes)
+    except Exception:
+        logger.warning(
+            "Listing scenes for %s failed; returning none", device, exc_info=True
+        )
+        return web.json_response([])
+
+
+async def handle_power(request: web.Request) -> web.Response:
+    device = _resolve_device(request)
+    action = request.match_info["action"].lower()
+    if action not in ("on", "off"):
+        raise web.HTTPBadRequest(text="action must be 'on' or 'off'")
+
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
+    on = action == "on"
+    await sm.device_power_on(device, on)
+    await sm.poll_device(device)
+    await hass_router.notify_device_state(device)
+    return web.json_response(device_to_json(device))
+
+
+async def handle_brightness(request: web.Request) -> web.Response:
+    device = _resolve_device(request)
+    try:
+        level = int(request.match_info["level"])
+    except ValueError:
+        raise web.HTTPBadRequest(text="brightness must be an integer")
+    if not 0 <= level <= 100:
+        raise web.HTTPBadRequest(text="brightness must be 0-100")
+
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
+    await sm.device_set_brightness(device, level)
+    await sm.poll_device(device)
+    await hass_router.notify_device_state(device)
+    return web.json_response(device_to_json(device))
+
+
+async def handle_colortemp(request: web.Request) -> web.Response:
+    device = _resolve_device(request)
+    try:
+        kelvin = int(request.match_info["kelvin"])
+    except ValueError:
+        raise web.HTTPBadRequest(text="kelvin must be an integer")
+
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
+    await sm.device_set_color_temperature(device, kelvin)
+    await sm.poll_device(device)
+    await hass_router.notify_device_state(device)
+    return web.json_response(device_to_json(device))
+
+
+async def handle_color(request: web.Request) -> web.Response:
+    device = _resolve_device(request)
+    hex_str = request.match_info["hex"]
+    try:
+        r, g, b = parse_color_hex(hex_str)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc))
+
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
+    await sm.device_set_color_rgb(device, r, g, b)
+    await sm.poll_device(device)
+    await hass_router.notify_device_state(device)
+    return web.json_response(device_to_json(device))
+
+
+async def handle_scene(request: web.Request) -> web.Response:
+    device = _resolve_device(request)
+    scene = request.match_info["scene"]
+
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
+    await sm.device_set_scene(device, scene)
+    await sm.poll_device(device)
+    await hass_router.notify_device_state(device)
+    return web.json_response(device_to_json(device))
+
+
+async def start_web_server(
+    state_manager: StateManager,
+    router: HassRouter,
+    port: int,
+    assets_path: Path,
+) -> web.AppRunner:
+    """Start the web server. Returns the runner for cleanup."""
+    app = _build_app(state_manager, router, assets_path)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    logger.info("Web UI available at http://0.0.0.0:%d", port)
+    return runner

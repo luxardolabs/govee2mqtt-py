@@ -1,9 +1,9 @@
 # luxlint key — committed. Per-repo facts only; the ruff/mypy config is the fleet's (--doc ONBOARDING).
 [source]
-paths = ["src/govee2mqtt", "tests", "lan_scan.py"]
+paths = ["app", "tests", "lan_scan.py"]
 
 [python]
 target = "py312"   # what the shipped image runs (Dockerfile: python:3.12-slim) — a fact, not a choice
 
 [test]
-coverage_min = 39   # measured by `make test` 2026-11-10: TOTAL 39.53% (branch). Ratchets UP only.
+coverage_min = 40   # measured by `make test` 2026-11-11: TOTAL 40.06% (branch). Ratchets UP only.

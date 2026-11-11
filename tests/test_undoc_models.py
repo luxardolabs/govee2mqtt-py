@@ -6,7 +6,7 @@ import json
 import uuid
 from pathlib import Path
 
-from govee2mqtt.undoc_api.models import (
+from app.undoc_api.models import (
     IotKey,
     LoginAccountResponse,
     UndocDeviceEntry,

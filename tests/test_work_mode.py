@@ -3,8 +3,8 @@
 import json
 from pathlib import Path
 
-from govee2mqtt.hass.work_mode import ParsedWorkMode, WorkMode, WorkModeValue
-from govee2mqtt.platform_api.models import DeviceCapability
+from app.hass.work_mode import ParsedWorkMode, WorkMode, WorkModeValue
+from app.platform_api.models import DeviceCapability
 
 TEST_DATA = Path(__file__).parent / "test_data"
 

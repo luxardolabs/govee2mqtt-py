@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 
-from govee2mqtt.device.device import Device
-from govee2mqtt.device.state import DeviceColor
-from govee2mqtt.iot_api.models import (
+from app.device.device import Device
+from app.device.state import DeviceColor
+from app.iot_api.models import (
     IotDeviceStatus,
     IotStatePacket,
     merge_iot_state,

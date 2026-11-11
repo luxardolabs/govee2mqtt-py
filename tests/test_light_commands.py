@@ -2,7 +2,7 @@
 
 import json
 
-from govee2mqtt.hass.discovery import mired_to_kelvin
+from app.hass.discovery import mired_to_kelvin
 
 
 class TestCommandParsing:
@@ -60,7 +60,7 @@ class TestMiredKelvinConversion:
 
     def test_roundtrip_approximate(self):
         """Kelvin -> mired -> kelvin should be approximately equal (integer division)."""
-        from govee2mqtt.hass.discovery import kelvin_to_mired
+        from app.hass.discovery import kelvin_to_mired
 
         for kelvin in [2000, 3000, 4000, 5000, 6500, 9000]:
             mired = kelvin_to_mired(kelvin)

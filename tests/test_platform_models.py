@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from govee2mqtt.platform_api.models import (
+from app.platform_api.models import (
     DeviceCapabilityKind,
     DeviceType,
     GetDeviceScenesResponse,

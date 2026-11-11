@@ -2,8 +2,8 @@
 
 import json
 
-from govee2mqtt.device.state import DeviceColor
-from govee2mqtt.lan_api.models import (
+from app.device.state import DeviceColor
+from app.lan_api.models import (
     LanDevice,
     LanDeviceStatus,
     build_brightness_command,
