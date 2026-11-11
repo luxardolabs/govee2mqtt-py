@@ -66,3 +66,21 @@ async def test_a_failed_fetch_is_retried_sooner_but_still_bounded(
     await api.list_scene_names(_device("AA:01"))
     assert scenes.await_count == 2
     await api.close()
+
+
+async def test_listing_keeps_the_leading_no_scene_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opt = MagicMock()
+    opt.name = "Sunrise"
+    cap = MagicMock()
+    cap.kind = client_mod.DeviceCapabilityKind.DYNAMIC_SCENE
+    cap.parameters.options = [opt]
+    api = _client(
+        monkeypatch, AsyncMock(return_value=[cap]), AsyncMock(return_value=[])
+    )
+    first = await api.list_scene_names(_device("AA:01"))
+    again = await api.list_scene_names(_device("AA:01"))  # served from the cache
+    assert first == ["", "Sunrise"]
+    assert again == ["", "Sunrise"]
+    await api.close()

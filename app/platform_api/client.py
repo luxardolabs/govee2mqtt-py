@@ -219,6 +219,11 @@ class GoveeApiClient:
                 seen.add(name)
                 unique.append(name)
         unique.sort()
+
+        # Prepend empty string (represents "no scene")
+        if unique:
+            unique.insert(0, "")
+
         ttl = SCENE_CACHE_SECONDS if fetched_all else SCENE_RETRY_SECONDS
         self._scene_cache[device.device] = (now + ttl, unique)
         return list(unique)
