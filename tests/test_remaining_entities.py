@@ -151,7 +151,7 @@ class TestNumberStatePayload:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.WORK_MODE,
+                        kind=DeviceCapabilityKind.WORK_MODE,
                         instance="workMode",
                         state={"value": {"workMode": 1, "modeValue": 5}},
                     ),
@@ -169,7 +169,7 @@ class TestNumberStatePayload:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.WORK_MODE,
+                        kind=DeviceCapabilityKind.WORK_MODE,
                         instance="workMode",
                         state={"value": {"workMode": 3, "modeValue": 50}},
                     ),
@@ -257,7 +257,7 @@ class TestHumidifierStatePayload:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.ON_OFF,
+                        kind=DeviceCapabilityKind.ON_OFF,
                         instance="powerSwitch",
                         state={"value": 1},
                     ),
@@ -274,7 +274,7 @@ class TestHumidifierStatePayload:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.ON_OFF,
+                        kind=DeviceCapabilityKind.ON_OFF,
                         instance="powerSwitch",
                         state={"value": 0},
                     ),
@@ -306,7 +306,7 @@ class TestHumidifierTargetPayload:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.RANGE,
+                        kind=DeviceCapabilityKind.RANGE,
                         instance="humidity",
                         state={"value": 60},
                     ),
@@ -357,14 +357,14 @@ class TestTemperatureConstraints:
                 data_type="STRUCT",
                 fields=[
                     StructField(
-                        fieldName="temperature",
-                        dataType="INTEGER",
+                        field_name="temperature",
+                        data_type="INTEGER",
                         range=IntegerRange(min=40, max=100, precision=1),
                     ),
                     StructField(
-                        fieldName="unit",
-                        dataType="ENUM",
-                        defaultValue="Celsius",
+                        field_name="unit",
+                        data_type="ENUM",
+                        default_value="Celsius",
                     ),
                 ],
             ),
@@ -384,14 +384,14 @@ class TestTemperatureConstraints:
                 data_type="STRUCT",
                 fields=[
                     StructField(
-                        fieldName="temperature",
-                        dataType="INTEGER",
+                        field_name="temperature",
+                        data_type="INTEGER",
                         range=IntegerRange(min=100, max=212, precision=1),
                     ),
                     StructField(
-                        fieldName="unit",
-                        dataType="ENUM",
-                        defaultValue="Fahrenheit",
+                        field_name="unit",
+                        data_type="ENUM",
+                        default_value="Fahrenheit",
                     ),
                 ],
             ),
@@ -409,9 +409,9 @@ class TestTemperatureConstraints:
                 data_type="STRUCT",
                 fields=[
                     StructField(
-                        fieldName="unit",
-                        dataType="ENUM",
-                        defaultValue="Celsius",
+                        field_name="unit",
+                        data_type="ENUM",
+                        default_value="Celsius",
                     ),
                 ],
             ),
@@ -488,7 +488,7 @@ class TestTemperatureStatePayload:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.TEMPERATURE_SETTING,
+                        kind=DeviceCapabilityKind.TEMPERATURE_SETTING,
                         instance="targetTemperature",
                         state={"value": {"targetTemperature": 72}},
                     ),
@@ -542,14 +542,14 @@ class TestSegmentRange:
                         data_type="STRUCT",
                         fields=[
                             StructField(
-                                fieldName="segment",
-                                dataType="Array",
+                                field_name="segment",
+                                data_type="Array",
                                 size=ArraySize(min=0, max=14),
                                 element_range=ElementRange(min=0, max=14),
                             ),
                             StructField(
-                                fieldName="rgb",
-                                dataType="INTEGER",
+                                field_name="rgb",
+                                data_type="INTEGER",
                                 range=IntegerRange(min=0, max=16777215, precision=1),
                             ),
                         ],
@@ -639,14 +639,14 @@ class TestWorkModeSelectState:
                 data_type="STRUCT",
                 fields=[
                     StructField(
-                        fieldName="workMode",
-                        dataType="ENUM",
+                        field_name="workMode",
+                        data_type="ENUM",
                         options=[
                             {"name": "Manual", "value": 1},
                             {"name": "Auto", "value": 3},
                         ],
                     ),
-                    StructField(fieldName="modeValue", dataType="ENUM"),
+                    StructField(field_name="modeValue", data_type="ENUM"),
                 ],
             ),
         )
@@ -664,7 +664,7 @@ class TestWorkModeSelectState:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.WORK_MODE,
+                        kind=DeviceCapabilityKind.WORK_MODE,
                         instance="workMode",
                         state={"value": {"workMode": 3, "modeValue": 50}},
                     ),
@@ -751,12 +751,12 @@ class TestSegmentBrightnessRange:
                         data_type="STRUCT",
                         fields=[
                             StructField(
-                                fieldName="segment",
-                                dataType="Array",
+                                field_name="segment",
+                                data_type="Array",
                             ),
                             StructField(
-                                fieldName="brightness",
-                                dataType="INTEGER",
+                                field_name="brightness",
+                                data_type="INTEGER",
                                 range=IntegerRange(min=0, max=100, precision=1),
                             ),
                         ],

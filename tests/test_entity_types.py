@@ -122,7 +122,7 @@ class TestSwitchStatePayload:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.TOGGLE,
+                        kind=DeviceCapabilityKind.TOGGLE,
                         instance="gradientToggle",
                         state={"value": 1},
                     ),
@@ -139,7 +139,7 @@ class TestSwitchStatePayload:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.TOGGLE,
+                        kind=DeviceCapabilityKind.TOGGLE,
                         instance="gradientToggle",
                         state={"value": 0},
                     ),
@@ -189,7 +189,7 @@ class TestStatusSensorState:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.ON_OFF,
+                        kind=DeviceCapabilityKind.ON_OFF,
                         instance="powerSwitch",
                         state={"value": 1},
                     ),
@@ -236,7 +236,7 @@ class TestPropertySensorConfig:
                 device="AA:BB:CC:DD:EE:FF:00:11",
                 capabilities=[
                     DeviceCapabilityState(
-                        type=DeviceCapabilityKind.PROPERTY,
+                        kind=DeviceCapabilityKind.PROPERTY,
                         instance="sensorTemperature",
                         state={"value": 23.5},
                     ),

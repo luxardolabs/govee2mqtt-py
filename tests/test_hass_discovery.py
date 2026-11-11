@@ -150,22 +150,22 @@ class TestLightStatePayload:
         device = _make_light_device()
         caps = [
             DeviceCapabilityState(
-                type=DeviceCapabilityKind.ON_OFF,
+                kind=DeviceCapabilityKind.ON_OFF,
                 instance="powerSwitch",
                 state={"value": 1},
             ),
             DeviceCapabilityState(
-                type=DeviceCapabilityKind.RANGE,
+                kind=DeviceCapabilityKind.RANGE,
                 instance="brightness",
                 state={"value": 80},
             ),
             DeviceCapabilityState(
-                type=DeviceCapabilityKind.COLOR_SETTING,
+                kind=DeviceCapabilityKind.COLOR_SETTING,
                 instance="colorRgb",
                 state={"value": (255 << 16) | (128 << 8) | 64},
             ),
             DeviceCapabilityState(
-                type=DeviceCapabilityKind.COLOR_SETTING,
+                kind=DeviceCapabilityKind.COLOR_SETTING,
                 instance="colorTemperatureK",
                 state={"value": 0},
             ),
@@ -190,22 +190,22 @@ class TestLightStatePayload:
         device = _make_light_device()
         caps = [
             DeviceCapabilityState(
-                type=DeviceCapabilityKind.ON_OFF,
+                kind=DeviceCapabilityKind.ON_OFF,
                 instance="powerSwitch",
                 state={"value": 1},
             ),
             DeviceCapabilityState(
-                type=DeviceCapabilityKind.RANGE,
+                kind=DeviceCapabilityKind.RANGE,
                 instance="brightness",
                 state={"value": 50},
             ),
             DeviceCapabilityState(
-                type=DeviceCapabilityKind.COLOR_SETTING,
+                kind=DeviceCapabilityKind.COLOR_SETTING,
                 instance="colorRgb",
                 state={"value": 0},
             ),
             DeviceCapabilityState(
-                type=DeviceCapabilityKind.COLOR_SETTING,
+                kind=DeviceCapabilityKind.COLOR_SETTING,
                 instance="colorTemperatureK",
                 state={"value": 4000},
             ),
