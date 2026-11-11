@@ -60,7 +60,7 @@ class MqttClient:
                 logger.info("Connected to MQTT broker %s:%d", self.host, self.port)
                 return client
             except Exception as exc:
-                logger.error(
+                logger.exception(
                     "Failed to connect to MQTT broker (attempt %d): %s",
                     attempt,
                     exc,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import tempfile
 from pathlib import Path
 
@@ -103,7 +104,7 @@ class TestExtractP12ToPem:
             cert_path = Path(tmpdir) / "cert.pem"
             key_path = Path(tmpdir) / "key.pem"
 
-            with pytest.raises(Exception):
+            with pytest.raises(ValueError, match="Invalid password or PKCS12 data"):
                 extract_p12_to_pem(p12_base64, "wrong", cert_path, key_path)
 
     def test_extract_p12_invalid_base64(self):
@@ -111,5 +112,5 @@ class TestExtractP12ToPem:
             cert_path = Path(tmpdir) / "cert.pem"
             key_path = Path(tmpdir) / "key.pem"
 
-            with pytest.raises(Exception):
+            with pytest.raises(binascii.Error):
                 extract_p12_to_pem("not-valid-base64!!!", "pass", cert_path, key_path)

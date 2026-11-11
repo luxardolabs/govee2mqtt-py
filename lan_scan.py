@@ -11,6 +11,7 @@ Repeats scans every 2s to catch slow responders.
 """
 
 import array
+import contextlib
 import fcntl
 import json
 import socket
@@ -29,6 +30,11 @@ SCAN_MESSAGE = json.dumps(
 ).encode()
 
 STATUS_MESSAGE = json.dumps({"msg": {"cmd": "devStatus", "data": {}}}).encode()
+
+
+def out(text: str = "") -> None:
+    """Write one line of this CLI's report to stdout."""
+    print(text)  # noqa: T201  # stdout IS this standalone CLI's interface, not a stray debug print
 
 
 def get_broadcast_addresses() -> list[str]:
@@ -51,14 +57,12 @@ def get_broadcast_addresses() -> list[str]:
             if iface_name == "lo":
                 continue
             # Get broadcast address via SIOCGIFBRDADDR
-            try:
+            with contextlib.suppress(OSError):
                 ifreq = struct.pack("256s", iface_name.encode())
                 brdaddr = fcntl.ioctl(sock.fileno(), 0x8919, ifreq)  # SIOCGIFBRDADDR
                 bcast_ip = socket.inet_ntoa(brdaddr[20:24])
                 if bcast_ip != "0.0.0.0":
                     addrs.append(bcast_ip)
-            except OSError:
-                pass
         sock.close()
     except Exception:
         pass
@@ -77,10 +81,8 @@ def send_scan_packets(sender: socket.socket) -> list[str]:
     targets.append("255.255.255.255")
 
     for target in targets:
-        try:
+        with contextlib.suppress(OSError):
             sender.sendto(SCAN_MESSAGE, (target, SCAN_PORT))
-        except OSError:
-            pass
 
     return targets
 
@@ -98,10 +100,8 @@ def main() -> None:
     # Listener on port 4002
     listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
+    with contextlib.suppress(AttributeError):
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-    except AttributeError:
-        pass
     listener.bind(("0.0.0.0", LISTEN_PORT))
 
     # Join multicast group
@@ -116,12 +116,12 @@ def main() -> None:
     sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
     sender.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 
-    print(f"Scanning for Govee devices (waiting {timeout}s, repeated scans)...")
+    out(f"Scanning for Govee devices (waiting {timeout}s, repeated scans)...")
 
     # First scan burst
     targets = send_scan_packets(sender)
-    print(f"  Scan targets: {', '.join(targets)}")
-    print()
+    out(f"  Scan targets: {', '.join(targets)}")
+    out()
 
     devices: dict[str, dict] = {}
     deadline = time.monotonic() + timeout
@@ -140,7 +140,7 @@ def main() -> None:
 
         try:
             msg = json.loads(data.decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except json.JSONDecodeError, UnicodeDecodeError:
             continue
 
         response = msg.get("msg", {})
@@ -153,29 +153,29 @@ def main() -> None:
                 devices[device_id] = info
                 sku = info.get("sku", "?")
                 ip = info.get("ip", addr[0])
-                print(f"  Found: {sku:<8} ID: {device_id}  IP: {ip}")
+                out(f"  Found: {sku:<8} ID: {device_id}  IP: {ip}")
 
     if not devices:
         listener.close()
         sender.close()
-        print("No devices found.")
-        print()
-        print("Troubleshooting:")
-        print("  1. Enable LAN API in the Govee Home app for each device")
-        print("  2. Ensure your machine is on the same subnet as the devices")
-        print("  3. Check firewall allows UDP multicast (ports 4001-4003)")
-        print("  4. Try: python3 lan_scan.py 15")
+        out("No devices found.")
+        out()
+        out("Troubleshooting:")
+        out("  1. Enable LAN API in the Govee Home app for each device")
+        out("  2. Ensure your machine is on the same subnet as the devices")
+        out("  3. Check firewall allows UDP multicast (ports 4001-4003)")
+        out("  4. Try: python3 lan_scan.py 15")
         return
 
-    print(f"\n{'=' * 60}")
-    print(f"Found {len(devices)} device(s). Querying status...\n")
+    out(f"\n{'=' * 60}")
+    out(f"Found {len(devices)} device(s). Querying status...\n")
 
     for device_id, info in devices.items():
         sku = info.get("sku", "?")
         ip = info.get("ip", "?")
 
-        print(f"  {sku} ({device_id})")
-        print(f"    IP: {ip}")
+        out(f"  {sku} ({device_id})")
+        out(f"    IP: {ip}")
 
         # Send status request
         sender.sendto(STATUS_MESSAGE, (ip, CMD_PORT))
@@ -192,7 +192,7 @@ def main() -> None:
 
             try:
                 msg = json.loads(data.decode("utf-8"))
-            except (json.JSONDecodeError, UnicodeDecodeError):
+            except json.JSONDecodeError, UnicodeDecodeError:
                 continue
 
             response = msg.get("msg", {})
@@ -202,19 +202,16 @@ def main() -> None:
                 brightness = status.get("brightness", "?")
                 color = format_color(status.get("color"))
                 kelvin = status.get("colorTemInKelvin", 0)
-                if kelvin:
-                    color_info = f"{color}  ColorTemp: {kelvin}K"
-                else:
-                    color_info = color
-                print(
+                color_info = f"{color}  ColorTemp: {kelvin}K" if kelvin else color
+                out(
                     f"    State: {on_off}  Brightness: {brightness}%  Color: {color_info}"
                 )
                 got_status = True
                 break
 
         if not got_status:
-            print("    State: (no response)")
-        print()
+            out("    State: (no response)")
+        out()
 
     listener.close()
     sender.close()

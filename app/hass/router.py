@@ -29,6 +29,7 @@ from app.hass.light import (
 )
 from app.hass.mqtt_client import MqttClient
 from app.hass.number import (
+    _topic_safe_string,
     build_number_discovery_config,
     build_number_state_payload,
 )
@@ -444,8 +445,6 @@ class HassRouter:
 
         # Number entity states (work mode sliders)
         for wm_info in self._work_mode_info.get(device.id, []):
-            from app.hass.number import _topic_safe_string
-
             safe_mode = _topic_safe_string(wm_info["mode_name"])
             val = build_number_state_payload(
                 device,
@@ -503,7 +502,7 @@ class HassRouter:
             try:
                 await self.notify_device_state(device)
             except Exception as exc:
-                logger.error("Failed to notify state for %s: %s", device, exc)
+                logger.exception("Failed to notify state for %s: %s", device, exc)
 
     # ------------------------------------------------------------------
     # Command handling
@@ -519,7 +518,7 @@ class HassRouter:
         try:
             command = json.loads(payload)
         except json.JSONDecodeError:
-            logger.error("Invalid JSON command: %s", payload)
+            logger.exception("Invalid JSON command: %s", payload)
             return
 
         logger.info("Light command for %s: %s", device, command)
@@ -577,7 +576,7 @@ class HassRouter:
             await self._post_command_state_update(device)
 
         except Exception as exc:
-            logger.error("Error handling command for %s: %s", device, exc)
+            logger.exception("Error handling command for %s: %s", device, exc)
 
     async def handle_segment_command(
         self, topic_id: str, segment: int, payload: str
@@ -591,7 +590,7 @@ class HassRouter:
         try:
             command = json.loads(payload)
         except json.JSONDecodeError:
-            logger.error("Invalid JSON segment command: %s", payload)
+            logger.exception("Invalid JSON segment command: %s", payload)
             return
 
         logger.info("Segment %d command for %s: %s", segment, device, command)
@@ -619,7 +618,7 @@ class HassRouter:
                 )
 
         except Exception as exc:
-            logger.error(
+            logger.exception(
                 "Error handling segment %d command for %s: %s",
                 segment,
                 device,
@@ -642,7 +641,7 @@ class HassRouter:
             await self.state_manager.device_set_toggle(device, instance, on)
             await self._post_command_state_update(device)
         except Exception as exc:
-            logger.error(
+            logger.exception(
                 "Error handling switch command for %s/%s: %s",
                 device,
                 instance,
@@ -661,7 +660,7 @@ class HassRouter:
         try:
             value = int(float(payload))
         except ValueError, TypeError:
-            logger.error("Invalid number payload: %s", payload)
+            logger.exception("Invalid number payload: %s", payload)
             return
 
         logger.info(
@@ -676,7 +675,7 @@ class HassRouter:
             await self.state_manager.device_set_work_mode(device, work_mode, value)
             await self._post_command_state_update(device)
         except Exception as exc:
-            logger.error(
+            logger.exception(
                 "Error handling number command for %s: %s",
                 device,
                 exc,
@@ -692,7 +691,7 @@ class HassRouter:
         try:
             percent = int(float(payload))
         except ValueError, TypeError:
-            logger.error("Invalid humidity payload: %s", payload)
+            logger.exception("Invalid humidity payload: %s", payload)
             return
 
         logger.info("Humidifier set target for %s: %d%%", device, percent)
@@ -704,7 +703,7 @@ class HassRouter:
             )
             await self._post_command_state_update(device)
         except Exception as exc:
-            logger.error(
+            logger.exception(
                 "Error setting humidity for %s: %s",
                 device,
                 exc,
@@ -744,7 +743,7 @@ class HassRouter:
             )
             await self._post_command_state_update(device)
         except Exception as exc:
-            logger.error(
+            logger.exception(
                 "Error setting humidifier mode for %s: %s",
                 device,
                 exc,
@@ -762,7 +761,7 @@ class HassRouter:
         try:
             value = int(float(payload))
         except ValueError, TypeError:
-            logger.error("Invalid temperature payload: %s", payload)
+            logger.exception("Invalid temperature payload: %s", payload)
             return
 
         logger.info(
@@ -784,7 +783,7 @@ class HassRouter:
             )
             await self._post_command_state_update(device)
         except Exception as exc:
-            logger.error(
+            logger.exception(
                 "Error setting temperature for %s: %s",
                 device,
                 exc,
@@ -802,7 +801,7 @@ class HassRouter:
             await self.state_manager.poll_device(device)
             await self.notify_device_state(device)
         except Exception as exc:
-            logger.error("Error polling %s: %s", device, exc)
+            logger.exception("Error polling %s: %s", device, exc)
 
     async def handle_set_scene(self, topic_id: str, scene: str) -> None:
         """Handle a scene select command from HA."""
@@ -818,7 +817,7 @@ class HassRouter:
             await self.mqtt.publish(f"gv2mqtt/{topic_id}/notify-mode-scene", scene)
             await self._post_command_state_update(device)
         except Exception as exc:
-            logger.error("Error setting scene for %s: %s", device, exc)
+            logger.exception("Error setting scene for %s: %s", device, exc)
 
     async def handle_set_work_mode(self, topic_id: str, mode_name: str) -> None:
         """Handle a work mode select command from HA."""
@@ -851,7 +850,7 @@ class HassRouter:
             await self.mqtt.publish(f"gv2mqtt/{topic_id}/notify-work-mode", mode_name)
             await self._post_command_state_update(device)
         except Exception as exc:
-            logger.error(
+            logger.exception(
                 "Error setting work mode for %s: %s",
                 device,
                 exc,

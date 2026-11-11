@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+import contextlib
 import fcntl
 import logging
 import socket
@@ -96,10 +97,8 @@ class LanClient:
         # Create listener — bind to port 4002 for responses
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
+        with contextlib.suppress(AttributeError):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        except AttributeError:
-            pass
         sock.bind(("0.0.0.0", LISTEN_PORT))
 
         # Join multicast group
@@ -134,10 +133,8 @@ class LanClient:
         """Cancel tasks and close transports."""
         if self._discovery_task:
             self._discovery_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._discovery_task
-            except asyncio.CancelledError:
-                pass
             self._discovery_task = None
 
         if self._listener_transport:
@@ -201,14 +198,12 @@ class LanClient:
                 iface_name = buf[i : i + 16].tobytes().split(b"\0", 1)[0].decode()
                 if iface_name == "lo":
                     continue
-                try:
+                with contextlib.suppress(OSError):
                     ifreq = struct.pack("256s", iface_name.encode())
                     brdaddr = fcntl.ioctl(sock.fileno(), 0x8919, ifreq)
                     bcast_ip = socket.inet_ntoa(brdaddr[20:24])
                     if bcast_ip != "0.0.0.0":
                         addrs.append(bcast_ip)
-                except OSError:
-                    pass
             sock.close()
         except Exception:
             logger.warning(
@@ -254,7 +249,7 @@ class LanClient:
             try:
                 await self._on_device_discovered(lan_dev)
             except Exception as exc:
-                logger.error(
+                logger.exception(
                     "Error in discovery callback for %s: %s", lan_dev.device, exc
                 )
 
@@ -263,10 +258,8 @@ class LanClient:
         status = LanDeviceStatus.from_status_response(data)
         queue = self._status_waiters.get(sender_ip)
         if queue is not None:
-            try:
+            with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(status)
-            except asyncio.QueueFull:
-                pass
 
     # ------------------------------------------------------------------
     # Control commands — fire-and-forget UDP to device:4003

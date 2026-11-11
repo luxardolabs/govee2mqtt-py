@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import ssl
@@ -14,6 +15,12 @@ from pathlib import Path
 
 import aiomqtt
 import httpx
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    pkcs12,
+)
 
 from app.iot_api.models import IotStatePacket, parse_iot_packet
 
@@ -62,12 +69,6 @@ def extract_p12_to_pem(
     p12_base64: str, password: str, cert_path: Path, key_path: Path
 ) -> None:
     """Extract a PKCS#12 certificate to PEM cert + key files."""
-    from cryptography.hazmat.primitives.serialization import (
-        Encoding,
-        NoEncryption,
-        PrivateFormat,
-        pkcs12,
-    )
 
     p12_data = base64.b64decode(p12_base64)
     private_key, certificate, _ = pkcs12.load_key_and_certificates(
@@ -188,10 +189,8 @@ class IotClient:
         self._running = False
         if self._listener_task:
             self._listener_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._listener_task
-            except asyncio.CancelledError:
-                pass
             self._listener_task = None
 
         if self._client:

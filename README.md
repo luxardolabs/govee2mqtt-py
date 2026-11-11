@@ -102,10 +102,10 @@ The built-in web dashboard is available at `http://<host>:8056`. It provides:
 
 ## LAN Scanning
 
-A standalone LAN scanner is included for discovering Govee devices on your network (no pip install needed):
+A standalone LAN scanner is included for discovering Govee devices on your network. It has no dependencies; run it in the same Python 3.14 image the service uses (host networking so the UDP broadcast reaches your LAN):
 
 ```bash
-python3 lan_scan.py 10  # scan for 10 seconds
+docker run --rm --network host -v "$PWD/lan_scan.py:/lan_scan.py:ro" python:3.14-slim python /lan_scan.py 10  # scan for 10 seconds
 ```
 
 ## Development

@@ -6,12 +6,14 @@ import logging
 from typing import Any
 
 from app.device.device import Device
+from app.device.quirks import resolve_quirk
 from app.hass.discovery import (
     device_info,
     kelvin_to_mired,
     origin_info,
 )
 from app.platform_api.client import GoveeApiClient
+from app.platform_api.models import DeviceCapabilityKind, DeviceType
 
 logger = logging.getLogger(__name__)
 
@@ -67,8 +69,6 @@ def build_light_discovery_config(
         config["max_mireds"] = max_mireds
 
     # Icon from quirks
-    from app.device.quirks import resolve_quirk
-    from app.platform_api.models import DeviceType
 
     if device.device_type() == DeviceType.LIGHT:
         quirk = resolve_quirk(device.sku)
@@ -120,8 +120,6 @@ def get_segment_range(device: Device) -> range | None:
     """
     if not device.http_device_info:
         return None
-
-    from app.platform_api.models import DeviceCapabilityKind
 
     cap = device.http_device_info.capability_by_instance("segmentedColorRgb")
     if cap is None or cap.kind != DeviceCapabilityKind.SEGMENT_COLOR_SETTING:
@@ -210,5 +208,5 @@ async def get_effect_list(device: Device, api_client: GoveeApiClient) -> list[st
     try:
         return await api_client.list_scene_names(device.http_device_info)
     except Exception as exc:
-        logger.error("Failed to list scenes for %s: %s", device, exc)
+        logger.exception("Failed to list scenes for %s: %s", device, exc)
         return []

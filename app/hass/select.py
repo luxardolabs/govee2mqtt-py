@@ -7,6 +7,7 @@ from typing import Any
 from app.device.device import Device
 from app.hass.discovery import device_info, origin_info
 from app.hass.light import AVAILABILITY_TOPIC
+from app.hass.work_mode import ParsedWorkMode
 
 
 def build_scene_select_config(
@@ -84,7 +85,6 @@ def build_work_mode_select_state(device: Device) -> str:
         return ""
 
     # Look up mode name by value
-    from app.hass.work_mode import ParsedWorkMode
 
     wm_cap = device.http_device_info.capability_by_instance("workMode")
     if not wm_cap:

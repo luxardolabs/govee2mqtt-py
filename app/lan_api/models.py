@@ -61,10 +61,7 @@ class LanDeviceStatus:
         ``onOff`` can be int (0/1) or bool — handle both.
         """
         raw_on = data.get("onOff", 0)
-        if isinstance(raw_on, bool):
-            on = raw_on
-        else:
-            on = int(raw_on) != 0
+        on = raw_on if isinstance(raw_on, bool) else int(raw_on) != 0
 
         color_data = data.get("color", {})
         color = DeviceColor(

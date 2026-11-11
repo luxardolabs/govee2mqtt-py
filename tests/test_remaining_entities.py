@@ -4,6 +4,8 @@ segment brightness, and temperature scale entities."""
 import json
 from pathlib import Path
 
+import pytest
+
 from app.device.device import Device
 from app.hass.button import build_work_mode_preset_button_config
 from app.hass.humidifier import (
@@ -523,7 +525,7 @@ class TestSegmentRange:
                 assert seg_range.start >= 0
                 return
         # At least one device in the fixture should have segments
-        assert False, "No segmented device found in test data"
+        pytest.fail("No segmented device found in test data")
 
     def test_no_segments(self):
         device = _make_device()

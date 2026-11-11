@@ -40,7 +40,7 @@ async def periodic_state_poll(state_manager: StateManager, router: HassRouter) -
             await state_manager.poll_all_devices()
             await router.notify_all_states()
         except Exception as exc:
-            logger.error("Error in periodic poll: %s", exc)
+            logger.exception("Error in periodic poll: %s", exc)
         await asyncio.sleep(POLL_INTERVAL)
 
 
@@ -51,7 +51,7 @@ async def periodic_device_discovery(state_manager: StateManager) -> None:
         try:
             await state_manager.enumerate_devices()
         except Exception as exc:
-            logger.error("Error in periodic device discovery: %s", exc)
+            logger.exception("Error in periodic device discovery: %s", exc)
 
 
 async def mqtt_message_loop(mqtt: MqttClient, router: HassRouter) -> None:
@@ -68,7 +68,7 @@ async def mqtt_message_loop(mqtt: MqttClient, router: HassRouter) -> None:
         try:
             await router.dispatch_message(topic, payload_str)
         except Exception as exc:
-            logger.error("Error dispatching %s: %s", topic, exc)
+            logger.exception("Error dispatching %s: %s", topic, exc)
 
 
 async def start_lan_client(
@@ -217,7 +217,7 @@ async def run() -> None:
     try:
         config = Config()
     except RuntimeError as exc:
-        logger.error("%s", exc)
+        logger.exception("%s", exc)
         sys.exit(1)
 
     # Create API client
@@ -228,7 +228,7 @@ async def run() -> None:
     try:
         await state_manager.enumerate_devices()
     except Exception as exc:
-        logger.error("Failed initial device enumeration: %s", exc)
+        logger.exception("Failed initial device enumeration: %s", exc)
         sys.exit(1)
 
     # Log discovered devices
@@ -306,7 +306,7 @@ async def run() -> None:
     try:
         await mqtt_message_loop(mqtt, router)
     except Exception as exc:
-        logger.error("MQTT message loop error: %s", exc)
+        logger.exception("MQTT message loop error: %s", exc)
     finally:
         poll_task.cancel()
         disco_task.cancel()

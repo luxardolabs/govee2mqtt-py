@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from app.device.quirks import resolve_quirk
 from app.device.state import DeviceColor, DeviceState
 from app.lan_api.models import LanDevice, LanDeviceStatus
 from app.platform_api.models import (
@@ -95,8 +96,6 @@ class Device:
     def device_type(self) -> DeviceType:
         if self.http_device_info:
             return self.http_device_info.device_type
-        # Import here to avoid circular imports
-        from app.device.quirks import resolve_quirk
 
         quirk = resolve_quirk(self.sku)
         if quirk:
@@ -104,7 +103,6 @@ class Device:
         return DeviceType.LIGHT
 
     def supports_rgb(self) -> bool:
-        from app.device.quirks import resolve_quirk
 
         quirk = resolve_quirk(self.sku)
         if quirk:
@@ -114,7 +112,6 @@ class Device:
         return False
 
     def supports_brightness(self) -> bool:
-        from app.device.quirks import resolve_quirk
 
         quirk = resolve_quirk(self.sku)
         if quirk:
@@ -124,7 +121,6 @@ class Device:
         return False
 
     def get_color_temperature_range(self) -> tuple[int, int] | None:
-        from app.device.quirks import resolve_quirk
 
         quirk = resolve_quirk(self.sku)
         if quirk:

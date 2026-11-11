@@ -59,8 +59,10 @@ def parse_color_hex(hex_str: str) -> tuple[int, int, int]:
         r = int(hex_str[0:2], 16)
         g = int(hex_str[2:4], 16)
         b = int(hex_str[4:6], 16)
-    except ValueError:
-        raise ValueError(f"Invalid hex color: '{hex_str}' contains non-hex characters")
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid hex color: '{hex_str}' contains non-hex characters"
+        ) from exc
     return r, g, b
 
 
@@ -148,8 +150,8 @@ async def handle_brightness(request: web.Request) -> web.Response:
     device = _resolve_device(request)
     try:
         level = int(request.match_info["level"])
-    except ValueError:
-        raise web.HTTPBadRequest(text="brightness must be an integer")
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text="brightness must be an integer") from exc
     if not 0 <= level <= 100:
         raise web.HTTPBadRequest(text="brightness must be 0-100")
 
@@ -165,8 +167,8 @@ async def handle_colortemp(request: web.Request) -> web.Response:
     device = _resolve_device(request)
     try:
         kelvin = int(request.match_info["kelvin"])
-    except ValueError:
-        raise web.HTTPBadRequest(text="kelvin must be an integer")
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text="kelvin must be an integer") from exc
 
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
@@ -182,7 +184,7 @@ async def handle_color(request: web.Request) -> web.Response:
     try:
         r, g, b = parse_color_hex(hex_str)
     except ValueError as exc:
-        raise web.HTTPBadRequest(text=str(exc))
+        raise web.HTTPBadRequest(text=str(exc)) from exc
 
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
