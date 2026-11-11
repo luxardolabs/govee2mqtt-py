@@ -1,0 +1,21 @@
+# Pinned project name: the volume below stays `govee2mqtt-py_govee2mqtt_py_data` whatever directory
+# the repo is cloned into (a default clone already derives this same name, so nothing moves).
+name: govee2mqtt-py
+
+services:
+  govee2mqtt-py:
+    build: .
+    container_name: govee2mqtt-py
+    restart: unless-stopped
+    network_mode: host
+    # The deployed service ranks last for the OOM killer (repo.compose_oom_ranked).
+    oom_score_adj: -500
+    env_file:
+      - .env
+    volumes:
+      - govee2mqtt_py_data:/data
+    environment:
+      - GOVEE_CACHE_DIR=/data
+
+volumes:
+  govee2mqtt_py_data:
