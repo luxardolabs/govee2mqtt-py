@@ -6,7 +6,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-from app.device.state import DeviceColor
+from app.core.color import DeviceColor
 
 logger = logging.getLogger(__name__)
 

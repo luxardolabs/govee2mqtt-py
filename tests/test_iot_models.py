@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
+from app.core.color import DeviceColor
 from app.device.device import Device
-from app.device.state import DeviceColor
 from app.iot_api.models import (
     IotDeviceStatus,
     IotStatePacket,

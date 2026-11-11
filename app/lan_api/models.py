@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from app.device.state import DeviceColor
+from app.core.color import DeviceColor
 
 # Protocol constants
 MULTICAST_GROUP = "239.255.255.250"

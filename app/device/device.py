@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from app.core.color import DeviceColor
 from app.device.quirks import resolve_quirk
-from app.device.state import DeviceColor, DeviceState
+from app.device.state import DeviceState
 from app.lan_api.models import LanDevice, LanDeviceStatus
 from app.platform_api.models import (
     DeviceCapability,

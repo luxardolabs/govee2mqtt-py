@@ -2,7 +2,7 @@
 
 import json
 
-from app.device.state import DeviceColor
+from app.core.color import DeviceColor
 from app.lan_api.models import (
     LanDevice,
     LanDeviceStatus,
