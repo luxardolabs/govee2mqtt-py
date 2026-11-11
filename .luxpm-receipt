@@ -1,0 +1,14 @@
+format: luxpm-sync-receipt/1
+project: GOVEE2MQTT
+repository_url: https://github.com/luxardolabs/govee2mqtt-py
+issued_at: 2026-11-11T07:14:51+00:00
+last_activity_at: 2026-11-11T07:14:16+00:00
+stale_days: 14
+open: 5
+open_stale: 0
+closed_without_summary: 0
+open_escalations: 3
+open_untriaged: 0
+last_known_commit: 062569c031c0bd931a960b541b592b7bdb02f24f
+key_id: cbb673eafd0c3932
+signature: ekeupOZUmJTNz7/vTLTwTdaNKyKgLvi8uOdIQjUKSz4yfoTg7Evh8MYEJ6lIJR4Pr+eZCHC3xqBlv5iJqA4DDA==
