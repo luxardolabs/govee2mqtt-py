@@ -12,4 +12,4 @@ paths = ["lan_scan.py"]
 target = "py39"
 
 [test]
-coverage_min = 40   # measured by `make test` 2026-11-11: TOTAL 40.06% (branch). Ratchets UP only.
+coverage_min = 45   # measured by `make test` 2026-11-11: TOTAL 45.31% (branch). Ratchets UP only.

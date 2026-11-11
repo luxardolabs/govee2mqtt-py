@@ -56,23 +56,26 @@ cp .env.example .env
 
 All settings are configured via environment variables or a `.env` file. Docker secrets are supported via the `_FILE` suffix on any variable (e.g. `GOVEE_API_KEY_FILE=/run/secrets/govee_api_key`).
 
-| Variable                     | Required | Default         | Description                                                           |
-| ---------------------------- | -------- | --------------- | --------------------------------------------------------------------- |
-| `GOVEE_API_KEY`              | Yes      | —               | Govee Platform API key ([get one here](https://developer.govee.com/)) |
-| `GOVEE_MQTT_HOST`            | Yes      | —               | MQTT broker hostname                                                  |
-| `GOVEE_MQTT_PORT`            | No       | `1883`          | MQTT broker port                                                      |
-| `GOVEE_MQTT_USER`            | No       | —               | MQTT username                                                         |
-| `GOVEE_MQTT_PASSWORD`        | No       | —               | MQTT password                                                         |
-| `GOVEE_HASS_DISCO_PREFIX`    | No       | `homeassistant` | HA MQTT discovery prefix                                              |
-| `GOVEE_CACHE_DIR`            | No       | `/data`         | Directory for SQLite cache and IoT certs                              |
-| `GOVEE_LAN_ENABLED`          | No       | `true`          | Enable LAN discovery and control                                      |
-| `GOVEE_LAN_BROADCAST_ALL`    | No       | `false`         | Broadcast to all interface addresses (multi-subnet setups)            |
-| `GOVEE_LAN_BROADCAST_GLOBAL` | No       | `true`          | Send to 255.255.255.255 global broadcast                              |
-| `GOVEE_LAN_DISCO_TIMEOUT`    | No       | `10`            | Seconds to wait for LAN discovery at startup                          |
-| `GOVEE_HTTP_PORT`            | No       | `8056`          | Web UI port                                                           |
-| `GOVEE_TEMPERATURE_SCALE`    | No       | `C`             | Temperature unit for HA entities: `C` or `F`                          |
-| `GOVEE_EMAIL`                | No       | —               | Govee account email (enables IoT real-time push state)                |
-| `GOVEE_PASSWORD`             | No       | —               | Govee account password (enables IoT real-time push state)             |
+| Variable                     | Required | Default         | Description                                                                  |
+| ---------------------------- | -------- | --------------- | ---------------------------------------------------------------------------- |
+| `GOVEE_API_KEY`              | Yes      | —               | Govee Platform API key ([get one here](https://developer.govee.com/))        |
+| `GOVEE_MQTT_HOST`            | Yes      | —               | MQTT broker hostname                                                         |
+| `GOVEE_MQTT_PORT`            | No       | `1883`          | MQTT broker port                                                             |
+| `GOVEE_MQTT_USER`            | No       | —               | MQTT username                                                                |
+| `GOVEE_MQTT_PASSWORD`        | No       | —               | MQTT password                                                                |
+| `GOVEE_HASS_DISCO_PREFIX`    | No       | `homeassistant` | HA MQTT discovery prefix                                                     |
+| `GOVEE_CACHE_DIR`            | No       | `/data`         | Directory for SQLite cache and IoT certs                                     |
+| `GOVEE_LAN_ENABLED`          | No       | `true`          | Enable LAN discovery and control                                             |
+| `GOVEE_LAN_BROADCAST_ALL`    | No       | `false`         | Broadcast to all interface addresses (multi-subnet setups)                   |
+| `GOVEE_LAN_BROADCAST_GLOBAL` | No       | `true`          | Send to 255.255.255.255 global broadcast                                     |
+| `GOVEE_LAN_DISCO_TIMEOUT`    | No       | `10`            | Seconds to wait for LAN discovery at startup                                 |
+| `GOVEE_HTTP_PORT`            | No       | `8056`          | Web UI port                                                                  |
+| `GOVEE_TEMPERATURE_SCALE`    | No       | `C`             | Temperature unit for HA entities: `C` or `F`                                 |
+| `LOG_LEVEL`                  | No       | `INFO`          | Root log level (`DEBUG`, `INFO`, `WARNING`, ...)                             |
+| `LOG_FORMAT`                 | No       | JSON            | Logs are one JSON object per line; `text` gives readable lines for local use |
+| `LOG_MODULE_LEVELS`          | No       | —               | Per-logger levels as JSON, e.g. `{"app.lan_api": "DEBUG"}`                   |
+| `GOVEE_EMAIL`                | No       | —               | Govee account email (enables IoT real-time push state)                       |
+| `GOVEE_PASSWORD`             | No       | —               | Govee account password (enables IoT real-time push state)                    |
 
 ## Entity Types
 

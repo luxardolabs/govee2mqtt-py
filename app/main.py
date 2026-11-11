@@ -10,6 +10,7 @@ from pathlib import Path
 
 from app import __version__
 from app.config import Config
+from app.core.logging_config import configure_logging
 from app.hass.mqtt_client import MqttClient
 from app.hass.router import HASS_REGISTER_DELAY, HassRouter
 from app.iot_api.client import (
@@ -320,13 +321,12 @@ async def run() -> None:
 
 def main() -> None:
     """CLI entry point."""
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
+    # The fleet's one logging setup (luxarch --playbook logging): JSON lines on stdout;
+    # LOG_LEVEL / LOG_FORMAT=text / LOG_MODULE_LEVELS tune it at runtime. httpx logs every
+    # request at INFO, so it stays at WARNING by default.
+    configure_logging(
+        service="govee2mqtt-py", version=__version__, levels={"httpx": "WARNING"}
     )
-    # Suppress noisy httpx request logging
-    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     loop = asyncio.new_event_loop()
 
