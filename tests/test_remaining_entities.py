@@ -41,6 +41,7 @@ from app.platform_api.models import (
     DeviceParameters,
     DeviceType,
     ElementRange,
+    EnumOption,
     HttpDeviceInfo,
     HttpDeviceState,
     IntegerRange,
@@ -78,7 +79,7 @@ def _make_device(
 
 
 class TestNumberDiscoveryConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_device()
         config = build_number_discovery_config(
             device,
@@ -93,7 +94,7 @@ class TestNumberDiscoveryConfig:
         assert config["max"] == 9.0
         assert config["step"] == 1.0
 
-    def test_command_topic(self):
+    def test_command_topic(self) -> None:
         device = _make_device()
         config = build_number_discovery_config(
             device,
@@ -107,7 +108,7 @@ class TestNumberDiscoveryConfig:
             == "gv2mqtt/number/AABBCCDDEEFF0011/command/FanSpeed/1"
         )
 
-    def test_state_topic(self):
+    def test_state_topic(self) -> None:
         device = _make_device()
         config = build_number_discovery_config(
             device,
@@ -118,7 +119,7 @@ class TestNumberDiscoveryConfig:
         )
         assert config["state_topic"] == "gv2mqtt/number/AABBCCDDEEFF0011/state/FanSpeed"
 
-    def test_device_info(self):
+    def test_device_info(self) -> None:
         device = _make_device()
         config = build_number_discovery_config(
             device,
@@ -130,7 +131,7 @@ class TestNumberDiscoveryConfig:
         assert config["device"]["name"] == "Test Device"
         assert config["device"]["model"] == "H7160"
 
-    def test_origin(self):
+    def test_origin(self) -> None:
         device = _make_device()
         config = build_number_discovery_config(
             device,
@@ -143,7 +144,7 @@ class TestNumberDiscoveryConfig:
 
 
 class TestNumberStatePayload:
-    def test_matching_mode(self):
+    def test_matching_mode(self) -> None:
         device = _make_device()
         device.set_http_device_state(
             HttpDeviceState(
@@ -161,7 +162,7 @@ class TestNumberStatePayload:
         result = build_number_state_payload(device, "Manual", 1)
         assert result == "5"
 
-    def test_non_matching_mode(self):
+    def test_non_matching_mode(self) -> None:
         device = _make_device()
         device.set_http_device_state(
             HttpDeviceState(
@@ -179,7 +180,7 @@ class TestNumberStatePayload:
         result = build_number_state_payload(device, "Manual", 1)
         assert result is None
 
-    def test_no_state(self):
+    def test_no_state(self) -> None:
         device = _make_device()
         result = build_number_state_payload(device, "Manual", 1)
         assert result is None
@@ -191,7 +192,7 @@ class TestNumberStatePayload:
 
 
 class TestHumidifierDiscoveryConfig:
-    def test_humidifier_config(self):
+    def test_humidifier_config(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_humidifier_discovery_config(
             device,
@@ -205,12 +206,12 @@ class TestHumidifierDiscoveryConfig:
         assert config["min_humidity"] == 30
         assert config["max_humidity"] == 80
 
-    def test_dehumidifier_device_class(self):
+    def test_dehumidifier_device_class(self) -> None:
         device = _make_device(device_type=DeviceType.DEHUMIDIFIER)
         config = build_humidifier_discovery_config(device, [], None, None)
         assert config["device_class"] == "dehumidifier"
 
-    def test_command_topic_reuses_power_switch(self):
+    def test_command_topic_reuses_power_switch(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_humidifier_discovery_config(device, [], None, None)
         assert (
@@ -218,7 +219,7 @@ class TestHumidifierDiscoveryConfig:
             == "gv2mqtt/switch/AABBCCDDEEFF0011/command/powerSwitch"
         )
 
-    def test_target_humidity_topics(self):
+    def test_target_humidity_topics(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_humidifier_discovery_config(device, [], None, None)
         assert (
@@ -230,7 +231,7 @@ class TestHumidifierDiscoveryConfig:
             == "gv2mqtt/humidifier/AABBCCDDEEFF0011/notify-target"
         )
 
-    def test_mode_topics(self):
+    def test_mode_topics(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_humidifier_discovery_config(device, ["Auto"], None, None)
         assert (
@@ -242,14 +243,14 @@ class TestHumidifierDiscoveryConfig:
             == "gv2mqtt/humidifier/AABBCCDDEEFF0011/notify-mode"
         )
 
-    def test_no_modes_omitted(self):
+    def test_no_modes_omitted(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_humidifier_discovery_config(device, [], None, None)
         assert "modes" not in config
 
 
 class TestHumidifierStatePayload:
-    def test_on_state(self):
+    def test_on_state(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         device.set_http_device_state(
             HttpDeviceState(
@@ -266,7 +267,7 @@ class TestHumidifierStatePayload:
         )
         assert build_humidifier_state_payload(device) == "ON"
 
-    def test_off_state(self):
+    def test_off_state(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         device.set_http_device_state(
             HttpDeviceState(
@@ -283,22 +284,22 @@ class TestHumidifierStatePayload:
         )
         assert build_humidifier_state_payload(device) == "OFF"
 
-    def test_no_state(self):
+    def test_no_state(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         assert build_humidifier_state_payload(device) == "OFF"
 
 
 class TestHumidifierTargetPayload:
-    def test_explicit_target(self):
+    def test_explicit_target(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         device.target_humidity_percent = 55
         assert build_humidifier_target_payload(device) == "55"
 
-    def test_fallback_to_min(self):
+    def test_fallback_to_min(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         assert build_humidifier_target_payload(device, 30) == "30"
 
-    def test_from_capability_state(self):
+    def test_from_capability_state(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         device.set_http_device_state(
             HttpDeviceState(
@@ -317,7 +318,7 @@ class TestHumidifierTargetPayload:
 
 
 class TestHumidityRange:
-    def test_range_from_capability(self):
+    def test_range_from_capability(self) -> None:
         device = _make_device(
             device_type=DeviceType.HUMIDIFIER,
             capabilities=[
@@ -336,7 +337,7 @@ class TestHumidityRange:
         assert min_h == 30
         assert max_h == 80
 
-    def test_no_humidity_cap(self):
+    def test_no_humidity_cap(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         min_h, max_h = get_humidity_range(device)
         assert min_h is None
@@ -349,7 +350,7 @@ class TestHumidityRange:
 
 
 class TestTemperatureConstraints:
-    def test_parse_celsius(self):
+    def test_parse_celsius(self) -> None:
         cap = DeviceCapability(
             kind=DeviceCapabilityKind.TEMPERATURE_SETTING,
             instance="targetTemperature",
@@ -376,7 +377,7 @@ class TestTemperatureConstraints:
         assert max_t == 100
         assert unit == "C"
 
-    def test_parse_fahrenheit(self):
+    def test_parse_fahrenheit(self) -> None:
         cap = DeviceCapability(
             kind=DeviceCapabilityKind.TEMPERATURE_SETTING,
             instance="targetTemperature",
@@ -401,7 +402,7 @@ class TestTemperatureConstraints:
         _, _, unit = result
         assert unit == "F"
 
-    def test_no_temperature_field(self):
+    def test_no_temperature_field(self) -> None:
         cap = DeviceCapability(
             kind=DeviceCapabilityKind.TEMPERATURE_SETTING,
             instance="targetTemperature",
@@ -420,7 +421,7 @@ class TestTemperatureConstraints:
 
 
 class TestTemperatureDiscoveryConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_device(device_type=DeviceType.HEATER)
         config = build_temperature_number_config(
             device,
@@ -440,7 +441,7 @@ class TestTemperatureDiscoveryConfig:
         assert config["max"] == 100.0
         assert config["icon"] == "mdi:thermometer"
 
-    def test_fahrenheit_unit(self):
+    def test_fahrenheit_unit(self) -> None:
         device = _make_device(device_type=DeviceType.HEATER)
         config = build_temperature_number_config(
             device,
@@ -451,7 +452,7 @@ class TestTemperatureDiscoveryConfig:
         )
         assert config["unit_of_measurement"] == "\u00b0F"
 
-    def test_command_topic(self):
+    def test_command_topic(self) -> None:
         device = _make_device(device_type=DeviceType.HEATER)
         config = build_temperature_number_config(
             device,
@@ -465,7 +466,7 @@ class TestTemperatureDiscoveryConfig:
             == "gv2mqtt/AABBCCDDEEFF0011/set-temperature/targetTemperature/C"
         )
 
-    def test_state_topic(self):
+    def test_state_topic(self) -> None:
         device = _make_device(device_type=DeviceType.HEATER)
         config = build_temperature_number_config(
             device,
@@ -480,7 +481,7 @@ class TestTemperatureDiscoveryConfig:
 
 
 class TestTemperatureStatePayload:
-    def test_from_dict_state(self):
+    def test_from_dict_state(self) -> None:
         device = _make_device(device_type=DeviceType.HEATER)
         device.set_http_device_state(
             HttpDeviceState(
@@ -498,7 +499,7 @@ class TestTemperatureStatePayload:
         result = build_temperature_state_payload(device, "targetTemperature")
         assert result == "72"
 
-    def test_no_state(self):
+    def test_no_state(self) -> None:
         device = _make_device(device_type=DeviceType.HEATER)
         result = build_temperature_state_payload(device, "targetTemperature")
         assert result is None
@@ -510,7 +511,7 @@ class TestTemperatureStatePayload:
 
 
 class TestSegmentRange:
-    def test_detect_segments(self):
+    def test_detect_segments(self) -> None:
         """Test segment detection from list_devices.json."""
         data = json.loads((TEST_DATA / "list_devices.json").read_text())
         devices = data["data"]
@@ -527,11 +528,11 @@ class TestSegmentRange:
         # At least one device in the fixture should have segments
         pytest.fail("No segmented device found in test data")
 
-    def test_no_segments(self):
+    def test_no_segments(self) -> None:
         device = _make_device()
         assert get_segment_range(device) is None
 
-    def test_segment_from_capability(self):
+    def test_segment_from_capability(self) -> None:
         """Test segment range from a hand-crafted capability."""
         device = _make_device(
             capabilities=[
@@ -563,7 +564,7 @@ class TestSegmentRange:
 
 
 class TestSegmentLightConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_device()
         config = build_segment_light_discovery_config(device, 0)
 
@@ -573,29 +574,29 @@ class TestSegmentLightConfig:
         assert config["supported_color_modes"] == ["rgb"]
         assert config["brightness"] is True
 
-    def test_no_effects(self):
+    def test_no_effects(self) -> None:
         device = _make_device()
         config = build_segment_light_discovery_config(device, 5)
         assert "effect" not in config
         assert "effect_list" not in config
 
-    def test_segment_command_topic(self):
+    def test_segment_command_topic(self) -> None:
         device = _make_device()
         config = build_segment_light_discovery_config(device, 3)
         assert config["command_topic"] == "gv2mqtt/light/AABBCCDDEEFF0011/command/3"
 
-    def test_segment_state_topic(self):
+    def test_segment_state_topic(self) -> None:
         device = _make_device()
         config = build_segment_light_discovery_config(device, 3)
         assert config["state_topic"] == "gv2mqtt/light/AABBCCDDEEFF0011/state/3"
 
-    def test_higher_segment_numbering(self):
+    def test_higher_segment_numbering(self) -> None:
         device = _make_device()
         config = build_segment_light_discovery_config(device, 14)
         assert config["name"] == "Segment 015"
         assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011-14"
 
-    def test_device_info(self):
+    def test_device_info(self) -> None:
         device = _make_device()
         config = build_segment_light_discovery_config(device, 0)
         assert config["device"]["name"] == "Test Device"
@@ -608,7 +609,7 @@ class TestSegmentLightConfig:
 
 
 class TestWorkModeSelectConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         config = build_work_mode_select_config(device, ["Auto", "Manual", "Sleep"])
 
@@ -616,21 +617,21 @@ class TestWorkModeSelectConfig:
         assert config["name"] == "Mode"
         assert config["options"] == ["Auto", "Manual", "Sleep"]
 
-    def test_topics(self):
+    def test_topics(self) -> None:
         device = _make_device()
         config = build_work_mode_select_config(device, ["Low", "High"])
 
         assert config["command_topic"] == "gv2mqtt/AABBCCDDEEFF0011/set-work-mode"
         assert config["state_topic"] == "gv2mqtt/AABBCCDDEEFF0011/notify-work-mode"
 
-    def test_device_info(self):
+    def test_device_info(self) -> None:
         device = _make_device()
         config = build_work_mode_select_config(device, ["Mode1"])
         assert config["device"]["name"] == "Test Device"
 
 
 class TestWorkModeSelectState:
-    def _make_wm_device(self):
+    def _make_wm_device(self) -> Device:
         """Create a device with workMode capability and matching state."""
         cap = DeviceCapability(
             kind=DeviceCapabilityKind.WORK_MODE,
@@ -642,8 +643,8 @@ class TestWorkModeSelectState:
                         field_name="workMode",
                         data_type="ENUM",
                         options=[
-                            {"name": "Manual", "value": 1},
-                            {"name": "Auto", "value": 3},
+                            EnumOption(name="Manual", value=1),
+                            EnumOption(name="Auto", value=3),
                         ],
                     ),
                     StructField(field_name="modeValue", data_type="ENUM"),
@@ -656,7 +657,7 @@ class TestWorkModeSelectState:
         )
         return device
 
-    def test_state_from_capability(self):
+    def test_state_from_capability(self) -> None:
         device = self._make_wm_device()
         device.set_http_device_state(
             HttpDeviceState(
@@ -673,7 +674,7 @@ class TestWorkModeSelectState:
         )
         assert build_work_mode_select_state(device) == "Auto"
 
-    def test_no_state(self):
+    def test_no_state(self) -> None:
         device = self._make_wm_device()
         assert build_work_mode_select_state(device) == ""
 
@@ -684,7 +685,7 @@ class TestWorkModeSelectState:
 
 
 class TestPresetButtonConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_device()
         config = build_work_mode_preset_button_config(
             device,
@@ -697,7 +698,7 @@ class TestPresetButtonConfig:
         assert config["name"] == "Activate Mode: Auto"
         assert config["payload_press"] == "0"
 
-    def test_command_topic_reuses_number(self):
+    def test_command_topic_reuses_number(self) -> None:
         device = _make_device()
         config = build_work_mode_preset_button_config(
             device,
@@ -710,7 +711,7 @@ class TestPresetButtonConfig:
             config["command_topic"] == "gv2mqtt/number/AABBCCDDEEFF0011/command/Sleep/5"
         )
 
-    def test_preset_with_value(self):
+    def test_preset_with_value(self) -> None:
         device = _make_device()
         config = build_work_mode_preset_button_config(
             device,
@@ -722,7 +723,7 @@ class TestPresetButtonConfig:
         assert config["payload_press"] == "2"
         assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011-preset-Normal-1-2"
 
-    def test_device_info(self):
+    def test_device_info(self) -> None:
         device = _make_device()
         config = build_work_mode_preset_button_config(
             device,
@@ -741,7 +742,7 @@ class TestPresetButtonConfig:
 
 
 class TestSegmentBrightnessRange:
-    def test_detect_brightness_range(self):
+    def test_detect_brightness_range(self) -> None:
         device = _make_device(
             capabilities=[
                 DeviceCapability(
@@ -767,7 +768,7 @@ class TestSegmentBrightnessRange:
         result = get_segment_brightness_range(device)
         assert result == (0, 100)
 
-    def test_no_brightness_cap(self):
+    def test_no_brightness_cap(self) -> None:
         device = _make_device()
         assert get_segment_brightness_range(device) is None
 
@@ -778,22 +779,22 @@ class TestSegmentBrightnessRange:
 
 
 class TestTemperatureScalePreference:
-    def test_celsius_sensor(self):
+    def test_celsius_sensor(self) -> None:
         device = _make_device()
         config = build_property_sensor_config(device, "sensorTemperature", "C")
         assert config["unit_of_measurement"] == "\u00b0C"
 
-    def test_fahrenheit_sensor(self):
+    def test_fahrenheit_sensor(self) -> None:
         device = _make_device()
         config = build_property_sensor_config(device, "sensorTemperature", "F")
         assert config["unit_of_measurement"] == "\u00b0F"
 
-    def test_humidity_unaffected(self):
+    def test_humidity_unaffected(self) -> None:
         device = _make_device()
         config = build_property_sensor_config(device, "sensorHumidity", "F")
         assert config["unit_of_measurement"] == "%"
 
-    def test_default_is_celsius(self):
+    def test_default_is_celsius(self) -> None:
         device = _make_device()
         config = build_property_sensor_config(device, "sensorTemperature")
         assert config["unit_of_measurement"] == "\u00b0C"

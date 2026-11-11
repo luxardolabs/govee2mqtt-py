@@ -74,7 +74,7 @@ class TestExtractP12ToPem:
     @pytest.mark.parametrize(
         "legacy", [False, True], ids=["modern-aes", "legacy-sha1-3des"]
     )
-    def test_extract_p12_creates_pem_files(self, legacy):
+    def test_extract_p12_creates_pem_files(self, legacy: bool) -> None:
         password = "testpassword"
         p12_data = self._generate_test_p12(password, legacy=legacy)
         p12_base64 = base64.b64encode(p12_data).decode()
@@ -96,7 +96,7 @@ class TestExtractP12ToPem:
             assert "BEGIN PRIVATE KEY" in key_content
             assert "END PRIVATE KEY" in key_content
 
-    def test_extract_p12_wrong_password(self):
+    def test_extract_p12_wrong_password(self) -> None:
         p12_data = self._generate_test_p12("correct")
         p12_base64 = base64.b64encode(p12_data).decode()
 
@@ -107,7 +107,7 @@ class TestExtractP12ToPem:
             with pytest.raises(ValueError, match="Invalid password or PKCS12 data"):
                 extract_p12_to_pem(p12_base64, "wrong", cert_path, key_path)
 
-    def test_extract_p12_invalid_base64(self):
+    def test_extract_p12_invalid_base64(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             cert_path = Path(tmpdir) / "cert.pem"
             key_path = Path(tmpdir) / "key.pem"

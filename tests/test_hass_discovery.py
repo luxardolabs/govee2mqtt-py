@@ -20,13 +20,13 @@ from app.platform_api.models import (
 
 
 class TestKelvinMiredConversion:
-    def test_kelvin_to_mired(self):
+    def test_kelvin_to_mired(self) -> None:
         assert kelvin_to_mired(2000) == 500
         assert kelvin_to_mired(9000) == 111
         assert kelvin_to_mired(4000) == 250
         assert kelvin_to_mired(0) == 0
 
-    def test_mired_to_kelvin(self):
+    def test_mired_to_kelvin(self) -> None:
         assert mired_to_kelvin(500) == 2000
         assert mired_to_kelvin(111) == 9009  # integer division
         assert mired_to_kelvin(250) == 4000
@@ -88,7 +88,7 @@ def _make_light_device() -> Device:
 
 
 class TestLightDiscoveryConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_light_device()
         config = build_light_discovery_config(device)
 
@@ -104,7 +104,7 @@ class TestLightDiscoveryConfig:
         assert config["effect"] is True
         assert config["payload_available"] == "online"
 
-    def test_mired_range(self):
+    def test_mired_range(self) -> None:
         device = _make_light_device()
         config = build_light_discovery_config(device)
 
@@ -113,7 +113,7 @@ class TestLightDiscoveryConfig:
         assert config["min_mireds"] == 111
         assert config["max_mireds"] == 500
 
-    def test_device_info(self):
+    def test_device_info(self) -> None:
         device = _make_light_device()
         config = build_light_discovery_config(device)
 
@@ -124,7 +124,7 @@ class TestLightDiscoveryConfig:
         assert "gv2mqtt-AABBCCDDEEFF0011" in dev_info["identifiers"]
         assert dev_info["via_device"] == "gv2mqtt"
 
-    def test_origin_info(self):
+    def test_origin_info(self) -> None:
         device = _make_light_device()
         config = build_light_discovery_config(device)
 
@@ -132,7 +132,7 @@ class TestLightDiscoveryConfig:
         assert origin["name"] == "govee2mqtt-py"
         assert "sw_version" in origin
 
-    def test_with_effects(self):
+    def test_with_effects(self) -> None:
         device = _make_light_device()
         effects = ["", "Rainbow", "Sunset", "Party"]
         config = build_light_discovery_config(device, effects)
@@ -140,13 +140,13 @@ class TestLightDiscoveryConfig:
 
 
 class TestLightStatePayload:
-    def test_off_state(self):
+    def test_off_state(self) -> None:
         device = _make_light_device()
         # No state set, should be OFF
         payload = build_light_state_payload(device)
         assert payload == {"state": "OFF"}
 
-    def test_on_rgb(self):
+    def test_on_rgb(self) -> None:
         device = _make_light_device()
         caps = [
             DeviceCapabilityState(
@@ -186,7 +186,7 @@ class TestLightStatePayload:
         assert payload["color"]["b"] == 64
         assert payload["brightness"] == 80
 
-    def test_on_color_temp(self):
+    def test_on_color_temp(self) -> None:
         device = _make_light_device()
         caps = [
             DeviceCapabilityState(

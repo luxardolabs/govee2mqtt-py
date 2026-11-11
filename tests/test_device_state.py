@@ -15,30 +15,30 @@ from app.platform_api.models import (
 
 
 class TestDeviceColor:
-    def test_from_packed(self):
+    def test_from_packed(self) -> None:
         color = DeviceColor.from_packed(16777215)  # 0xFFFFFF = white
         assert color.r == 255
         assert color.g == 255
         assert color.b == 255
 
-    def test_from_packed_red(self):
+    def test_from_packed_red(self) -> None:
         color = DeviceColor.from_packed(0xFF0000)
         assert color.r == 255
         assert color.g == 0
         assert color.b == 0
 
-    def test_to_packed(self):
+    def test_to_packed(self) -> None:
         color = DeviceColor(r=255, g=128, b=0)
         packed = color.to_packed()
         assert packed == (255 << 16) | (128 << 8) | 0
 
-    def test_roundtrip(self):
+    def test_roundtrip(self) -> None:
         original = DeviceColor(r=42, g=128, b=255)
         packed = original.to_packed()
         decoded = DeviceColor.from_packed(packed)
         assert decoded == original
 
-    def test_default(self):
+    def test_default(self) -> None:
         color = DeviceColor()
         assert color.r == 0
         assert color.g == 0
@@ -46,19 +46,19 @@ class TestDeviceColor:
 
 
 class TestDeviceName:
-    def test_computed_name(self):
+    def test_computed_name(self) -> None:
         device = Device("H6000", "AA:BB:CC:DD:EE:FF:42:2A")
         assert device.computed_name() == "H6000_422A"
 
-    def test_computed_name_no_colons(self):
+    def test_computed_name_no_colons(self) -> None:
         device = Device("H6127", "cef142b0b354995f")
         assert device.computed_name() == "H6127_995F"
 
-    def test_computed_name_short_id(self):
+    def test_computed_name_short_id(self) -> None:
         device = Device("H6127", "ce")
         assert device.computed_name() == "H6127_CE"
 
-    def test_name_from_http_info(self):
+    def test_name_from_http_info(self) -> None:
         device = Device("H6601", "AA:BB:CC:DD:EE:FF:00:11")
         device.set_http_device_info(
             HttpDeviceInfo(
@@ -71,18 +71,18 @@ class TestDeviceName:
         )
         assert device.name() == "Living Room Light"
 
-    def test_name_fallback(self):
+    def test_name_fallback(self) -> None:
         device = Device("H6601", "AA:BB:CC:DD:EE:FF:00:11")
         # No http_device_info set
         assert device.name() == "H6601_0011"
 
 
 class TestTopicSafeId:
-    def test_removes_colons(self):
+    def test_removes_colons(self) -> None:
         device = Device("H6601", "AA:BB:CC:DD:EE:FF:00:11")
         assert device.topic_safe_id() == "AABBCCDDEEFF0011"
 
-    def test_removes_spaces(self):
+    def test_removes_spaces(self) -> None:
         device = Device("H6601", "AA BB CC")
         assert device.topic_safe_id() == "AABBCC"
 
@@ -141,7 +141,7 @@ class TestDeviceState:
         )
         return device
 
-    def test_device_on_rgb(self):
+    def test_device_on_rgb(self) -> None:
         device = self._make_device_with_http_state(
             power=1, brightness=75, color_rgb=0x00FF00, kelvin=0
         )
@@ -156,26 +156,26 @@ class TestDeviceState:
         assert state.kelvin == 0
         assert state.source == "PLATFORM API"
 
-    def test_device_off(self):
+    def test_device_off(self) -> None:
         device = self._make_device_with_http_state(power=0)
         state = device.device_state()
         assert state is not None
         assert state.on is False
         assert state.light_on is False
 
-    def test_device_color_temp(self):
+    def test_device_color_temp(self) -> None:
         device = self._make_device_with_http_state(kelvin=4000)
         state = device.device_state()
         assert state is not None
         assert state.kelvin == 4000
 
-    def test_no_state(self):
+    def test_no_state(self) -> None:
         device = Device("H6601", "AA:BB:CC:DD:EE:FF:00:11")
         assert device.device_state() is None
 
 
 class TestLanDeviceState:
-    def test_lan_status_produces_state(self):
+    def test_lan_status_produces_state(self) -> None:
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         device.set_lan_device(
             LanDevice(ip="10.10.7.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
@@ -196,7 +196,7 @@ class TestLanDeviceState:
         assert state.color.r == 255
         assert state.online is True  # LAN implies online
 
-    def test_lan_status_off(self):
+    def test_lan_status_off(self) -> None:
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         device.set_lan_device(
             LanDevice(ip="10.10.7.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
@@ -214,7 +214,7 @@ class TestLanDeviceState:
         assert state.on is False
         assert state.light_on is False
 
-    def test_has_lan(self):
+    def test_has_lan(self) -> None:
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         assert device.has_lan is False
         device.set_lan_device(
@@ -222,7 +222,7 @@ class TestLanDeviceState:
         )
         assert device.has_lan is True
 
-    def test_set_lan_status_returns_changed(self):
+    def test_set_lan_status_returns_changed(self) -> None:
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         status1 = LanDeviceStatus(
             on=True,
@@ -269,7 +269,7 @@ class TestMultiSourceMerge:
         )
         return device
 
-    def test_lan_wins_when_newer(self):
+    def test_lan_wins_when_newer(self) -> None:
         device = self._make_device_with_both_sources()
 
         # Set HTTP state first (older)
@@ -319,7 +319,7 @@ class TestMultiSourceMerge:
         assert state.source == "LAN"
         assert state.brightness == 80
 
-    def test_http_wins_when_newer(self):
+    def test_http_wins_when_newer(self) -> None:
         device = self._make_device_with_both_sources()
 
         # Set LAN state first (older)
@@ -368,7 +368,7 @@ class TestMultiSourceMerge:
         assert state.source == "PLATFORM API"
         assert state.on is False
 
-    def test_lan_only_device(self):
+    def test_lan_only_device(self) -> None:
         """Device with LAN but no HTTP info still produces state."""
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         device.set_lan_device(
@@ -389,14 +389,14 @@ class TestMultiSourceMerge:
 
 
 class TestActiveScene:
-    def test_set_and_get_scene(self):
+    def test_set_and_get_scene(self) -> None:
         device = Device("H6601", "AA:BB:CC:DD:EE:FF:00:11")
         device.set_active_scene("Rainbow")
         # Without a state source, scene should still be tracked
         assert device._active_scene is not None
         assert device._active_scene.name == "Rainbow"
 
-    def test_clear_scene(self):
+    def test_clear_scene(self) -> None:
         device = Device("H6601", "AA:BB:CC:DD:EE:FF:00:11")
         device.set_active_scene("Rainbow")
         device.set_active_scene(None)

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 from app.platform_api.models import (
     DeviceCapabilityKind,
@@ -14,12 +15,15 @@ from app.platform_api.models import (
 TEST_DATA = Path(__file__).parent / "test_data"
 
 
-def load_json(filename: str) -> dict:
-    return json.loads((TEST_DATA / filename).read_text())
+def load_json(filename: str) -> dict[str, Any]:
+    data = json.loads((TEST_DATA / filename).read_text())
+    if not isinstance(data, dict):
+        raise TypeError(f"test fixture {filename} is not a JSON object")
+    return data
 
 
 class TestListDevices:
-    def test_parse_list_devices(self):
+    def test_parse_list_devices(self) -> None:
         data = load_json("list_devices.json")
         resp = GetDevicesResponse.model_validate(data)
         assert resp.code == 200
@@ -37,24 +41,24 @@ class TestListDevices:
         ct = d.get_color_temperature_range()
         assert ct == (2000, 9000)
 
-    def test_parse_list_devices_2(self):
+    def test_parse_list_devices_2(self) -> None:
         data = load_json("list_devices_2.json")
         resp = GetDevicesResponse.model_validate(data)
         assert resp.code == 200
         assert len(resp.data) > 0
 
-    def test_parse_list_devices_issue4(self):
+    def test_parse_list_devices_issue4(self) -> None:
         data = load_json("list_devices_issue4.json")
         resp = GetDevicesResponse.model_validate(data)
         assert resp.code == 200
 
-    def test_parse_rest_list_devices(self):
+    def test_parse_rest_list_devices(self) -> None:
         """rest-list-devices.json is from the older HTTP API v2, not Platform API v1.
         It has a different schema so we skip it for Platform API model tests."""
 
 
 class TestDeviceState:
-    def test_parse_device_state(self):
+    def test_parse_device_state(self) -> None:
         data = load_json("get_device_state.json")
         resp = GetDeviceStateResponse.model_validate(data)
         assert resp.code == 200
@@ -83,7 +87,7 @@ class TestDeviceState:
 
 
 class TestScenes:
-    def test_parse_scenes(self):
+    def test_parse_scenes(self) -> None:
         data = load_json("scenes.json")
         resp = GetDeviceScenesResponse.model_validate(data)
         assert resp.code == 200
@@ -104,7 +108,7 @@ class TestScenes:
 
 
 class TestDeviceCapabilities:
-    def test_capability_by_instance(self):
+    def test_capability_by_instance(self) -> None:
         data = load_json("list_devices.json")
         resp = GetDevicesResponse.model_validate(data)
         device = resp.data[0]
@@ -121,7 +125,7 @@ class TestDeviceCapabilities:
         # Non-existent
         assert device.capability_by_instance("nonExistent") is None
 
-    def test_enum_parameter_by_name(self):
+    def test_enum_parameter_by_name(self) -> None:
         data = load_json("list_devices.json")
         resp = GetDevicesResponse.model_validate(data)
         device = resp.data[0]
@@ -134,21 +138,21 @@ class TestDeviceCapabilities:
 
 
 class TestDeviceType:
-    def test_known_types(self):
+    def test_known_types(self) -> None:
         assert DeviceType("devices.types.light") == DeviceType.LIGHT
         assert DeviceType("devices.types.heater") == DeviceType.HEATER
 
-    def test_unknown_type(self):
+    def test_unknown_type(self) -> None:
         # Unknown types should not raise
         dt = DeviceType("devices.types.robot_vacuum")
         assert dt.value == "devices.types.robot_vacuum"
 
-    def test_capability_kind_unknown(self):
+    def test_capability_kind_unknown(self) -> None:
         ck = DeviceCapabilityKind("devices.capabilities.future_thing")
         assert ck.value == "devices.capabilities.future_thing"
 
 
 class TestRestAppliances:
-    def test_parse_rest_appliances(self):
+    def test_parse_rest_appliances(self) -> None:
         """rest-appliances.json is from the older HTTP API v2, not Platform API v1.
         It has a different schema so we skip it for Platform API model tests."""

@@ -61,24 +61,24 @@ def _make_device(
 
 
 class TestCamelCaseToDisplay:
-    def test_power_switch(self):
+    def test_power_switch(self) -> None:
         assert camel_case_to_display("powerSwitch") == "Power Switch"
 
-    def test_single_word(self):
+    def test_single_word(self) -> None:
         assert camel_case_to_display("brightness") == "Brightness"
 
-    def test_multiple_words(self):
+    def test_multiple_words(self) -> None:
         assert camel_case_to_display("colorTemperatureK") == "Color Temperature K"
 
-    def test_already_capitalized(self):
+    def test_already_capitalized(self) -> None:
         assert camel_case_to_display("LED") == "Led"
 
-    def test_gradient_toggle(self):
+    def test_gradient_toggle(self) -> None:
         assert camel_case_to_display("gradientToggle") == "Gradient Toggle"
 
 
 class TestSwitchDiscoveryConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_device()
         config = build_switch_discovery_config(device, "gradientToggle")
 
@@ -97,7 +97,7 @@ class TestSwitchDiscoveryConfig:
         assert config["payload_off"] == "OFF"
         assert config["payload_available"] == "online"
 
-    def test_device_info(self):
+    def test_device_info(self) -> None:
         device = _make_device()
         config = build_switch_discovery_config(device, "nightLight")
 
@@ -106,7 +106,7 @@ class TestSwitchDiscoveryConfig:
         assert dev_info["manufacturer"] == "Govee"
         assert dev_info["model"] == "H7160"
 
-    def test_origin_info(self):
+    def test_origin_info(self) -> None:
         device = _make_device()
         config = build_switch_discovery_config(device, "nightLight")
         assert config["origin"]["name"] == "govee2mqtt-py"
@@ -114,7 +114,7 @@ class TestSwitchDiscoveryConfig:
 
 
 class TestSwitchStatePayload:
-    def test_on_state(self):
+    def test_on_state(self) -> None:
         device = _make_device()
         device.set_http_device_state(
             HttpDeviceState(
@@ -131,7 +131,7 @@ class TestSwitchStatePayload:
         )
         assert build_switch_state_payload(device, "gradientToggle") == "ON"
 
-    def test_off_state(self):
+    def test_off_state(self) -> None:
         device = _make_device()
         device.set_http_device_state(
             HttpDeviceState(
@@ -148,14 +148,14 @@ class TestSwitchStatePayload:
         )
         assert build_switch_state_payload(device, "gradientToggle") == "OFF"
 
-    def test_no_state(self):
+    def test_no_state(self) -> None:
         device = _make_device()
         # No http_device_state set
         assert build_switch_state_payload(device, "gradientToggle") == "OFF"
 
 
 class TestStatusSensorConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_device()
         config = build_status_sensor_config(device)
 
@@ -169,19 +169,19 @@ class TestStatusSensorConfig:
         assert config["availability_topic"] == "gv2mqtt/availability"
         assert config["payload_available"] == "online"
 
-    def test_device_info(self):
+    def test_device_info(self) -> None:
         device = _make_device()
         config = build_status_sensor_config(device)
         assert config["device"]["name"] == "Test Device"
 
-    def test_origin(self):
+    def test_origin(self) -> None:
         device = _make_device()
         config = build_status_sensor_config(device)
         assert config["origin"]["name"] == "govee2mqtt-py"
 
 
 class TestStatusSensorState:
-    def test_available_with_state(self):
+    def test_available_with_state(self) -> None:
         device = _make_device()
         device.set_http_device_state(
             HttpDeviceState(
@@ -198,13 +198,13 @@ class TestStatusSensorState:
         )
         assert build_status_sensor_state(device) == "Available"
 
-    def test_unavailable_no_state(self):
+    def test_unavailable_no_state(self) -> None:
         device = _make_device()
         assert build_status_sensor_state(device) == "Unavailable"
 
 
 class TestPropertySensorConfig:
-    def test_temperature_sensor(self):
+    def test_temperature_sensor(self) -> None:
         device = _make_device()
         config = build_property_sensor_config(device, "sensorTemperature")
 
@@ -213,14 +213,14 @@ class TestPropertySensorConfig:
         assert config["device_class"] == "temperature"
         assert config["unit_of_measurement"] == "\u00b0C"
 
-    def test_humidity_sensor(self):
+    def test_humidity_sensor(self) -> None:
         device = _make_device()
         config = build_property_sensor_config(device, "sensorHumidity")
 
         assert config["device_class"] == "humidity"
         assert config["unit_of_measurement"] == "%"
 
-    def test_unknown_property(self):
+    def test_unknown_property(self) -> None:
         device = _make_device()
         config = build_property_sensor_config(device, "somethingElse")
 
@@ -228,7 +228,7 @@ class TestPropertySensorConfig:
         assert "device_class" not in config
         assert "unit_of_measurement" not in config
 
-    def test_property_state(self):
+    def test_property_state(self) -> None:
         device = _make_device()
         device.set_http_device_state(
             HttpDeviceState(
@@ -245,13 +245,13 @@ class TestPropertySensorConfig:
         )
         assert build_property_sensor_state(device, "sensorTemperature") == "23.5"
 
-    def test_property_state_missing(self):
+    def test_property_state_missing(self) -> None:
         device = _make_device()
         assert build_property_sensor_state(device, "sensorTemperature") == ""
 
 
 class TestButtonConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_device()
         config = build_request_data_button_config(device)
 
@@ -264,7 +264,7 @@ class TestButtonConfig:
         assert config["availability_topic"] == "gv2mqtt/availability"
         assert config["payload_available"] == "online"
 
-    def test_device_info(self):
+    def test_device_info(self) -> None:
         device = _make_device()
         config = build_request_data_button_config(device)
         assert config["device"]["name"] == "Test Device"
@@ -272,7 +272,7 @@ class TestButtonConfig:
 
 
 class TestSceneSelectConfig:
-    def test_basic_config(self):
+    def test_basic_config(self) -> None:
         device = _make_device(device_type=DeviceType.AIR_PURIFIER)
         scenes = ["", "Sleep", "Auto", "Manual"]
         config = build_scene_select_config(device, scenes)
@@ -284,7 +284,7 @@ class TestSceneSelectConfig:
         # Empty string should be filtered out
         assert config["options"] == ["Sleep", "Auto", "Manual"]
 
-    def test_no_empty_options(self):
+    def test_no_empty_options(self) -> None:
         device = _make_device(device_type=DeviceType.HUMIDIFIER)
         scenes = ["Low", "Medium", "High"]
         config = build_scene_select_config(device, scenes)
