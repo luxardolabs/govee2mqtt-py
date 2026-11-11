@@ -660,7 +660,7 @@ class HassRouter:
 
         try:
             value = int(float(payload))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             logger.error("Invalid number payload: %s", payload)
             return
 
@@ -691,7 +691,7 @@ class HassRouter:
 
         try:
             percent = int(float(payload))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             logger.error("Invalid humidity payload: %s", payload)
             return
 
@@ -761,7 +761,7 @@ class HassRouter:
 
         try:
             value = int(float(payload))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             logger.error("Invalid temperature payload: %s", payload)
             return
 

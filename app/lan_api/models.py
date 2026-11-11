@@ -139,7 +139,7 @@ def parse_lan_message(data: bytes) -> tuple[str, dict] | None:
     """Parse a raw UDP datagram into ``(cmd, data_dict)`` or *None*."""
     try:
         msg = json.loads(data.decode("utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except json.JSONDecodeError, UnicodeDecodeError:
         return None
     inner = msg.get("msg")
     if not isinstance(inner, dict):

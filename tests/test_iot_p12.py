@@ -12,8 +12,13 @@ from app.iot_api.client import extract_p12_to_pem
 
 
 class TestExtractP12ToPem:
-    def _generate_test_p12(self, password: str) -> bytes:
-        """Generate a self-signed P12 for testing."""
+    def _generate_test_p12(self, password: str, *, legacy: bool = False) -> bytes:
+        """Generate a self-signed P12 for testing.
+
+        legacy=True writes the PBES1 SHA1-3DES + SHA1-MAC form that older OpenSSL / Java keystores
+        (and possibly Govee's IoT cert bundle) emit — so a cryptography/OpenSSL upgrade that drops
+        legacy PKCS#12 decryption fails here instead of only at runtime.
+        """
         import datetime
 
         from cryptography import x509
@@ -45,20 +50,32 @@ class TestExtractP12ToPem:
         )
 
         # Package as PKCS12
+        encryption: serialization.KeySerializationEncryption
+        if legacy:
+            encryption = (
+                serialization.PrivateFormat.PKCS12.encryption_builder()
+                .kdf_rounds(2048)
+                .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC)
+                .hmac_hash(hashes.SHA1())
+                .build(password.encode())
+            )
+        else:
+            encryption = serialization.BestAvailableEncryption(password.encode())
         p12_data = pkcs12.serialize_key_and_certificates(
             name=b"test",
             key=key,
             cert=cert,
             cas=None,
-            encryption_algorithm=serialization.BestAvailableEncryption(
-                password.encode()
-            ),
+            encryption_algorithm=encryption,
         )
         return p12_data
 
-    def test_extract_p12_creates_pem_files(self):
+    @pytest.mark.parametrize(
+        "legacy", [False, True], ids=["modern-aes", "legacy-sha1-3des"]
+    )
+    def test_extract_p12_creates_pem_files(self, legacy):
         password = "testpassword"
-        p12_data = self._generate_test_p12(password)
+        p12_data = self._generate_test_p12(password, legacy=legacy)
         p12_base64 = base64.b64encode(p12_data).decode()
 
         with tempfile.TemporaryDirectory() as tmpdir:

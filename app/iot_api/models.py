@@ -45,7 +45,7 @@ def parse_iot_packet(payload: str) -> IotStatePacket | None:
     """
     try:
         data = json.loads(payload)
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         return None
 
     # Extract state — might be top-level or nested in "msg"

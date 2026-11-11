@@ -3,7 +3,13 @@
 paths = ["app", "tests", "lan_scan.py"]
 
 [python]
-target = "py312"   # what the shipped image runs (Dockerfile: python:3.12-slim) — a fact, not a choice
+target = "py314"   # what the shipped image runs (Dockerfile: python:3.14-slim) — a fact, not a choice
+
+[[python.overrides]]
+# lan_scan.py is a standalone host script ("python3 lan_scan.py", no install — README "LAN
+# Scanning"): the HOST's python3 runs it, not the image. It parses on 3.9 today (verified).
+paths = ["lan_scan.py"]
+target = "py39"
 
 [test]
 coverage_min = 40   # measured by `make test` 2026-11-11: TOTAL 40.06% (branch). Ratchets UP only.

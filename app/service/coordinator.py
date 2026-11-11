@@ -38,7 +38,7 @@ class Coordinator:
         device: Device,
         lock: asyncio.Lock,
         state_manager: StateManager,
-    ) -> AsyncGenerator[Coordinator, None]:
+    ) -> AsyncGenerator[Coordinator]:
         async with lock:
             coord = Coordinator(device, lock, state_manager)
             try:

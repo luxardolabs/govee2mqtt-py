@@ -1,4 +1,4 @@
-ARG PYTHON_IMAGE=python:3.12-slim
+ARG PYTHON_IMAGE=python:3.14-slim
 
 # ── builder: the runtime dependency set, installed FROM poetry.lock (what luxaudit scans is what ships)
 FROM ${PYTHON_IMAGE} AS builder

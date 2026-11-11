@@ -53,7 +53,7 @@ class UndocDeviceExt(BaseModel):
             topic = settings.get("topic")
             if topic:
                 return topic
-        except (json.JSONDecodeError, TypeError):
+        except json.JSONDecodeError, TypeError:
             pass
         return None
 
