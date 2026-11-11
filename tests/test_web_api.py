@@ -17,6 +17,7 @@ from govee2mqtt.platform_api.models import (
     HttpDeviceInfo,
 )
 from govee2mqtt.web.server import (
+    STATE_MANAGER_KEY,
     _build_app,
     device_to_json,
     parse_color_hex,
@@ -214,7 +215,7 @@ class TestWebRoutes:
         client = await aiohttp_client(app)
         resp = await client.get("/api/device/AA:BB:CC:DD:EE:FF:00:11/power/on")
         assert resp.status == 200
-        sm = app["state_manager"]
+        sm = app[STATE_MANAGER_KEY]
         sm.device_power_on.assert_called_once()
         assert sm.device_power_on.call_args[0][1] is True
 
@@ -222,7 +223,7 @@ class TestWebRoutes:
         client = await aiohttp_client(app)
         resp = await client.get("/api/device/AA:BB:CC:DD:EE:FF:00:11/power/off")
         assert resp.status == 200
-        sm = app["state_manager"]
+        sm = app[STATE_MANAGER_KEY]
         sm.device_power_on.assert_called_once()
         assert sm.device_power_on.call_args[0][1] is False
 
@@ -233,7 +234,7 @@ class TestWebRoutes:
 
     async def test_device_not_found(self, aiohttp_client):
         app = _make_test_app()
-        app["state_manager"].resolve_device.return_value = None
+        app[STATE_MANAGER_KEY].resolve_device.return_value = None
         client = await aiohttp_client(app)
         resp = await client.get("/api/device/NONEXISTENT/power/on")
         assert resp.status == 404

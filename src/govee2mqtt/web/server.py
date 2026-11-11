@@ -12,6 +12,10 @@ from govee2mqtt.device.device import Device
 from govee2mqtt.hass.router import HassRouter
 from govee2mqtt.service.state_manager import StateManager
 
+# Typed application keys (aiohttp >=3.9): a str key raises NotAppKeyWarning and loses the value type.
+STATE_MANAGER_KEY = web.AppKey("state_manager", StateManager)
+ROUTER_KEY = web.AppKey("router", HassRouter)
+
 logger = logging.getLogger(__name__)
 
 
@@ -69,8 +73,8 @@ def _build_app(
     app = web.Application()
 
     # Store references for handlers
-    app["state_manager"] = state_manager
-    app["router"] = router
+    app[STATE_MANAGER_KEY] = state_manager
+    app[ROUTER_KEY] = router
 
     # API routes
     app.router.add_get("/", handle_root)
@@ -91,7 +95,7 @@ def _build_app(
 
 def _resolve_device(request: web.Request) -> Device:
     """Resolve a device from the URL {id} parameter. Raises 404 if not found."""
-    sm: StateManager = request.app["state_manager"]
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
     device_id = request.match_info["id"]
     device = sm.resolve_device(device_id)
     if device is None:
@@ -104,7 +108,7 @@ async def handle_root(request: web.Request) -> web.Response:
 
 
 async def handle_devices(request: web.Request) -> web.Response:
-    sm: StateManager = request.app["state_manager"]
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
     devices = sorted(sm.all_devices(), key=lambda d: d.name().lower())
     data = [device_to_json(d) for d in devices]
     return web.json_response(data)
@@ -112,7 +116,7 @@ async def handle_devices(request: web.Request) -> web.Response:
 
 async def handle_device_scenes(request: web.Request) -> web.Response:
     device = _resolve_device(request)
-    sm: StateManager = request.app["state_manager"]
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
     try:
         if device.http_device_info is None:
             return web.json_response([])
@@ -128,8 +132,8 @@ async def handle_power(request: web.Request) -> web.Response:
     if action not in ("on", "off"):
         raise web.HTTPBadRequest(text="action must be 'on' or 'off'")
 
-    sm: StateManager = request.app["state_manager"]
-    hass_router: HassRouter = request.app["router"]
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
     on = action == "on"
     await sm.device_power_on(device, on)
     await sm.poll_device(device)
@@ -146,8 +150,8 @@ async def handle_brightness(request: web.Request) -> web.Response:
     if not 0 <= level <= 100:
         raise web.HTTPBadRequest(text="brightness must be 0-100")
 
-    sm: StateManager = request.app["state_manager"]
-    hass_router: HassRouter = request.app["router"]
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_brightness(device, level)
     await sm.poll_device(device)
     await hass_router.notify_device_state(device)
@@ -161,8 +165,8 @@ async def handle_colortemp(request: web.Request) -> web.Response:
     except ValueError:
         raise web.HTTPBadRequest(text="kelvin must be an integer")
 
-    sm: StateManager = request.app["state_manager"]
-    hass_router: HassRouter = request.app["router"]
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_color_temperature(device, kelvin)
     await sm.poll_device(device)
     await hass_router.notify_device_state(device)
@@ -177,8 +181,8 @@ async def handle_color(request: web.Request) -> web.Response:
     except ValueError as exc:
         raise web.HTTPBadRequest(text=str(exc))
 
-    sm: StateManager = request.app["state_manager"]
-    hass_router: HassRouter = request.app["router"]
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_color_rgb(device, r, g, b)
     await sm.poll_device(device)
     await hass_router.notify_device_state(device)
@@ -189,8 +193,8 @@ async def handle_scene(request: web.Request) -> web.Response:
     device = _resolve_device(request)
     scene = request.match_info["scene"]
 
-    sm: StateManager = request.app["state_manager"]
-    hass_router: HassRouter = request.app["router"]
+    sm: StateManager = request.app[STATE_MANAGER_KEY]
+    hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_scene(device, scene)
     await sm.poll_device(device)
     await hass_router.notify_device_state(device)
