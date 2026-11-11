@@ -406,6 +406,40 @@ class TestWebSecurity:
         writer.close()
         assert status_line.startswith(b"HTTP/1.1 400"), status_line
 
+    async def test_idna_name_works_direct_and_behind_a_proxy(
+        self, aiohttp_client: AiohttpClient, tmp_path: Path
+    ) -> None:
+        # browsers send IDNA names as punycode in both Host and Origin; the operator may list
+        # either spelling
+        for entry in ("bücher.lan", "xn--bcher-kva.lan"):
+            app = _make_test_app(tmp_path, allowed_hosts=frozenset({entry}))
+            client = await aiohttp_client(app)
+            direct = await client.get(
+                "/api/devices", headers={"Host": "xn--bcher-kva.lan:8056"}
+            )
+            assert direct.status == 200, entry
+            proxied = await client.post(
+                self.POWER_ON,
+                json={},
+                headers={
+                    "Host": "127.0.0.1:8056",
+                    "Origin": "https://xn--bcher-kva.lan",
+                },
+            )
+            assert proxied.status == 200, entry
+
+    async def test_a_listed_ip_is_accepted_as_a_proxy_origin(
+        self, aiohttp_client: AiohttpClient, tmp_path: Path
+    ) -> None:
+        app = _make_test_app(tmp_path, allowed_hosts=frozenset({"192.168.1.5"}))
+        client = await aiohttp_client(app)
+        resp = await client.post(
+            self.POWER_ON,
+            json={},
+            headers={"Host": "127.0.0.1:8056", "Origin": "http://192.168.1.5:8080"},
+        )
+        assert resp.status == 200
+
 
 def test_host_allowed_rules() -> None:
     allowed = frozenset({"govee.lan"})

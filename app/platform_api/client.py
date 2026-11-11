@@ -6,6 +6,7 @@ Server: https://openapi.api.govee.com
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from typing import Any
 
@@ -25,6 +26,16 @@ logger = logging.getLogger(__name__)
 
 SERVER = "https://openapi.api.govee.com"
 TIMEOUT = 60.0
+# A device's scene list costs two Govee cloud calls (scenes + DIY scenes) against the account's
+# daily quota, and anything can ask for it (the web UI, Home Assistant, any LAN page that loads
+# the URL). Cached per device: scene lists change rarely, a failed fetch is retried sooner.
+SCENE_CACHE_SECONDS = 600.0
+SCENE_RETRY_SECONDS = 60.0
+
+
+def _clock() -> float:
+    """Seconds on a monotonic clock (the scene cache's time source)."""
+    return time.monotonic()
 
 
 def _json_object(resp: httpx.Response, path: str) -> dict[str, Any]:
@@ -47,6 +58,8 @@ class GoveeApiClient:
             headers={"Govee-API-Key": api_key},
             timeout=TIMEOUT,
         )
+        # device id -> (monotonic expiry, scene names)
+        self._scene_cache: dict[str, tuple[float, list[str]]] = {}
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -154,19 +167,30 @@ class GoveeApiClient:
         return parsed.payload.capabilities
 
     async def list_scene_names(self, device: HttpDeviceInfo) -> list[str]:
-        """Return a sorted, deduplicated list of scene names for a device."""
-        result: list[str] = []
+        """Return a sorted, deduplicated list of scene names for a device (cached per device)."""
+        now = _clock()
+        cached = self._scene_cache.get(device.device)
+        if cached is not None and cached[0] > now:
+            return list(cached[1])
 
+        result: list[str] = []
+        fetched_all = True
         all_caps: list[DeviceCapability] = []
         all_caps.extend(device.capabilities)
         try:
             all_caps.extend(await self.get_device_scenes(device))
-        except Exception as exc:
-            logger.warning("get_device_scenes failed: %s", exc)
+        except Exception:
+            fetched_all = False
+            logger.warning(
+                "get_device_scenes failed for %s", device.device, exc_info=True
+            )
         try:
             all_caps.extend(await self.get_device_diy_scenes(device))
-        except Exception as exc:
-            logger.warning("get_device_diy_scenes failed: %s", exc)
+        except Exception:
+            fetched_all = False
+            logger.warning(
+                "get_device_diy_scenes failed for %s", device.device, exc_info=True
+            )
 
         for cap in all_caps:
             if cap.kind not in (
@@ -195,12 +219,9 @@ class GoveeApiClient:
                 seen.add(name)
                 unique.append(name)
         unique.sort()
-
-        # Prepend empty string (represents "no scene")
-        if unique:
-            unique.insert(0, "")
-
-        return unique
+        ttl = SCENE_CACHE_SECONDS if fetched_all else SCENE_RETRY_SECONDS
+        self._scene_cache[device.device] = (now + ttl, unique)
+        return list(unique)
 
     # ------------------------------------------------------------------
     # Convenience control methods

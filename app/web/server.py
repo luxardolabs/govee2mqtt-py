@@ -21,10 +21,10 @@ STATE_MANAGER_KEY = web.AppKey("state_manager", StateManager)
 ROUTER_KEY = web.AppKey("router", HassRouter)
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-# A browser labels every request with the relation of the page that made it (Fetch Metadata).
-# Only the dashboard itself (same-origin), a typed URL or bookmark (none), and non-browser
-# clients (no header) may reach the API; another site's page may not even read it, because a
-# read such as /scenes spends the Govee cloud quota.
+# Fetch Metadata: where a browser says a request comes from another site's page, the API refuses
+# it. Browsers send the header only to HTTPS and localhost origins, so over plain HTTP to a LAN
+# address it is absent: the cost of a read such as /scenes is bounded by the scene cache instead
+# (platform_api.client), and a state change by the JSON-POST rule.
 _FOREIGN_SITES = frozenset({"cross-site", "same-site"})
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -79,10 +79,21 @@ def parse_color_hex(hex_str: str) -> tuple[int, int, int]:
     return r, g, b
 
 
+def _canonical_host(host: str) -> str:
+    """One spelling per host: lowercase, no trailing dot, IDNA A-label (what a browser sends)."""
+    host = host.strip().rstrip(".").lower()
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
+
+
 def default_allowed_hosts(extra: frozenset[str] = frozenset()) -> frozenset[str]:
     """Host names the UI answers to besides IP literals: localhost, this machine's name, extras."""
-    name = socket.gethostname().lower()
-    return frozenset({"localhost", name, f"{name}.local"} | {h.lower() for h in extra})
+    name = socket.gethostname()
+    return frozenset(
+        _canonical_host(h) for h in {"localhost", name, f"{name}.local", *extra}
+    )
 
 
 def _host_allowed(host: str | None, allowed_hosts: frozenset[str]) -> bool:
@@ -92,22 +103,25 @@ def _host_allowed(host: str | None, allowed_hosts: frozenset[str]) -> bool:
     try:
         ipaddress.ip_address(host)
     except ValueError:
-        return host.lower().rstrip(".") in allowed_hosts
+        return _canonical_host(host) in allowed_hosts
     return True
 
 
 def _origin_allowed(
     origin: str, request_host: str, allowed_hosts: frozenset[str]
 ) -> bool:
-    """The page's own origin, or a NAME the operator allowed (a reverse proxy rewrites Host).
+    """The page's own origin, or a host the operator listed (a reverse proxy rewrites Host).
 
-    Only names count, not any IP literal: a page served by another LAN device has an IP origin.
+    Only listed hosts count, never any IP literal: a page served by another LAN device has an
+    IP origin, so an IP is accepted here only when GOVEE_HTTP_ALLOWED_HOSTS names it.
     """
     parts = urlsplit(origin)
     if parts.netloc.lower() == request_host.lower():
         return True
-    name = (parts.hostname or "").rstrip(".")
-    return bool(name) and name in allowed_hosts
+    name = parts.hostname
+    if not name:
+        return False
+    return _canonical_host(name) in allowed_hosts
 
 
 def _request_guard(
