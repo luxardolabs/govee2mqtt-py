@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68.0", "setuptools-scm>=8.0"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
 [project]
 name = "govee2mqtt-py"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Bridge Govee smart devices to Home Assistant via MQTT"
 license = "MIT"
 authors = [{name = "Luxardo Labs"}]
@@ -35,5 +35,13 @@ dev = [
 [project.scripts]
 govee2mqtt-py = "app.main:main"
 
-[tool.setuptools.packages.find]
-include = ["app*"]
+[tool.hatch.version]
+path = "VERSION"
+pattern = "(?P<version>.+)"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.poetry]
+# Poetry manages the locked dependency set only; hatchling builds the package (version from VERSION).
+package-mode = false

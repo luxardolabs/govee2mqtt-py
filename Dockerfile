@@ -8,7 +8,7 @@ ENV POETRY_NO_INTERACTION=1 \
     POETRY_VIRTUALENVS_IN_PROJECT=true \
     POETRY_CACHE_DIR=/tmp/poetry-cache
 WORKDIR /app
-COPY pyproject.toml poetry.lock README.md ./
+COPY pyproject.toml poetry.lock README.md VERSION ./
 RUN poetry install --only main --no-root && rm -rf "$POETRY_CACHE_DIR"
 COPY app/ app/
 RUN pip --python /app/.venv/bin/python install --no-cache-dir --no-deps .
@@ -19,6 +19,14 @@ RUN poetry install --only main --extras dev --no-root && rm -rf "$POETRY_CACHE_D
 
 # ── production: lean runtime
 FROM ${PYTHON_IMAGE} AS production
+# OCI provenance (repo.oci_image_labels): the release passes these; a local build reads "unknown".
+ARG BUILD_VERSION=unknown
+ARG BUILD_COMMIT=unknown
+ARG BUILD_TIMESTAMP=unknown
+LABEL org.opencontainers.image.version=$BUILD_VERSION \
+      org.opencontainers.image.revision=$BUILD_COMMIT \
+      org.opencontainers.image.created=$BUILD_TIMESTAMP \
+      org.opencontainers.image.source="https://github.com/luxardolabs/govee2mqtt-py"
 
 RUN groupadd -r govee && useradd -r -g govee -d /app govee
 
