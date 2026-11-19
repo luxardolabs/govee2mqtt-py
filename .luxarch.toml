@@ -5,8 +5,9 @@
 kind = "collector"
 app = "app"
 
+# A public repo: each issue's `worktree.py land` pushes main, gated by the gitleaks pre-push hook.
 [agents]
-push = "owner"
+push = "agent"
 
 # The dev stack serves nothing through the dev edge: the collector runs on the host's network
 # (LAN device discovery), and its deploy smoke reads the container's HEALTHCHECK (SMOKE_CONTAINERS).
