@@ -1394,6 +1394,8 @@ SMOKE_CONTAINERS := govee2mqtt-py
 # The dev stack runs on the fleet's dev host (an ssh alias each coding machine resolves); the
 # collector stays on that host's network to reach the Govee devices on the LAN.
 DEV_HOST := devhost
+# The dev stack's profile: it adds the dev-only MQTT broker (compose.yml `mosquitto`).
+DEV_PROFILES := dev
 
 # luxarch:build-core asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit build-core`.
 # ── Build core: the image names, where each is built from, and the quoting every block splices with ──

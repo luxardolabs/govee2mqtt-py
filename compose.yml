@@ -11,12 +11,36 @@ services:
     network_mode: host
     # The deployed service ranks last for the OOM killer (repo.compose_oom_ranked).
     oom_score_adj: -500
+    # The container's settings come from the env file the deploy chose: `.env` by default (a plain
+    # `docker compose up`, the prod node), `.env.dev` for the dev stack, which names itself here with
+    # GOVEE_ENV_FILE=.env.dev. Without it the dev container would read `.env`, the live instance's.
     env_file:
-      - .env
+      - ${GOVEE_ENV_FILE:-.env}
     volumes:
       - govee2mqtt_py_data:/data
     environment:
       - GOVEE_CACHE_DIR=/data
+
+  # The dev stack's own broker (profile `dev`, started only by `make dev-deploy`): a dev copy on a
+  # shared broker would take Home Assistant's commands on the fixed `gv2mqtt/` topics and publish
+  # over the live instance's availability and discovery. Published on the dev host's loopback only,
+  # where the host-network collector reaches it (.env.dev: GOVEE_MQTT_HOST=127.0.0.1,
+  # GOVEE_MQTT_PORT=18831); nothing off the host does.
+  mosquitto:
+    profiles: [dev]
+    image: eclipse-mosquitto:2.0.22
+    container_name: govee2mqtt-py-mosquitto
+    restart: unless-stopped
+    command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"]
+    ports:
+      - "127.0.0.1:18831:1883"
+    oom_score_adj: -500
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "5"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
 
 volumes:
   govee2mqtt_py_data:
