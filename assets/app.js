@@ -280,6 +280,10 @@ async function refreshDevices() {
   devices = data.filter(d => d && typeof d === 'object');
   const lanCount = devices.filter(d => d.has_lan).length;
   document.getElementById('device-count').textContent = devices.length + ' devices · ' + lanCount + ' LAN';
+  // Re-rendering replaces every control: wait while one is in use (an open scene
+  // list, a dragged slider), and render with the next refresh instead.
+  const active = document.activeElement;
+  if (active && active.closest && active.closest('#device-table') && active.matches('select, input')) return;
   renderTable();
 }
 

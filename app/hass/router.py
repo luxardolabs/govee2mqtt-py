@@ -160,11 +160,13 @@ class HassRouter:
 
         # Publish initial state for all entities
         for device in light_devices:
-            state_payload = build_light_state_payload(device)
-            topic_id = device.topic_safe_id()
-            await self.mqtt.publish_json(
-                f"gv2mqtt/light/{topic_id}/state", state_payload
-            )
+            try:
+                state_payload = build_light_state_payload(device)
+                await self.mqtt.publish_json(
+                    f"gv2mqtt/light/{device.topic_safe_id()}/state", state_payload
+                )
+            except Exception:
+                logger.exception("Could not publish the light state of %s", device)
 
         for device in api_devices:
             try:
@@ -915,6 +917,10 @@ class HassRouter:
                 device,
                 exc,
             )
+
+    async def refresh_state(self, device: Device) -> None:
+        """Refresh *device*'s state and publish it, in the background (see below)."""
+        await self._post_command_state_update(device)
 
     async def _post_command_state_update(self, device: Device) -> None:
         """Refresh *device*'s state and publish it, in the background.

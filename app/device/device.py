@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -248,7 +249,7 @@ class Device:
                     online = val
                 continue
 
-            if not isinstance(val, (int, float)):
+            if not isinstance(val, (int, float)) or not math.isfinite(val):
                 continue
 
             int_val = int(val)

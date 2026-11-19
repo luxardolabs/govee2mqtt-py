@@ -196,6 +196,7 @@ def _make_test_app(
         sm = _make_state_manager()
     router = MagicMock()
     router.notify_device_state = AsyncMock()
+    router.refresh_state = AsyncMock()
 
     # An empty per-test assets dir (no static files needed for API tests)
     return _build_app(sm, router, assets_path, default_allowed_hosts(allowed_hosts))

@@ -278,8 +278,7 @@ async def handle_power(request: web.Request) -> web.Response:
     hass_router: HassRouter = request.app[ROUTER_KEY]
     on = action == "on"
     await sm.device_power_on(device, on)
-    await sm.poll_device(device)
-    await hass_router.notify_device_state(device)
+    await hass_router.refresh_state(device)
     return web.json_response(device_to_json(device))
 
 
@@ -295,8 +294,7 @@ async def handle_brightness(request: web.Request) -> web.Response:
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_brightness(device, level)
-    await sm.poll_device(device)
-    await hass_router.notify_device_state(device)
+    await hass_router.refresh_state(device)
     return web.json_response(device_to_json(device))
 
 
@@ -312,8 +310,7 @@ async def handle_colortemp(request: web.Request) -> web.Response:
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_color_temperature(device, kelvin)
-    await sm.poll_device(device)
-    await hass_router.notify_device_state(device)
+    await hass_router.refresh_state(device)
     return web.json_response(device_to_json(device))
 
 
@@ -328,8 +325,7 @@ async def handle_color(request: web.Request) -> web.Response:
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_color_rgb(device, r, g, b)
-    await sm.poll_device(device)
-    await hass_router.notify_device_state(device)
+    await hass_router.refresh_state(device)
     return web.json_response(device_to_json(device))
 
 
@@ -340,12 +336,13 @@ async def handle_scene(request: web.Request) -> web.Response:
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_scene(device, scene)
-    await sm.poll_device(device)
-    await hass_router.notify_device_state(device)
+    await hass_router.refresh_state(device)
     return web.json_response(device_to_json(device))
 
 
-WEB_SHUTDOWN_TIMEOUT = 2.0
+# aiohttp spends this twice on a request still running (once for the handler, once
+# for its task), so shutdown waits at most 2 s for requests in flight.
+WEB_SHUTDOWN_TIMEOUT = 1.0
 
 
 async def start_web_server(
@@ -359,7 +356,6 @@ async def start_web_server(
     app = _build_app(
         state_manager, router, assets_path, default_allowed_hosts(allowed_hosts)
     )
-    # Shutdown waits this long for requests in flight, inside Docker's 10 s stop.
     runner = web.AppRunner(app, shutdown_timeout=WEB_SHUTDOWN_TIMEOUT)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)

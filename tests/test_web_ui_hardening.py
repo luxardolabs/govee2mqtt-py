@@ -38,6 +38,7 @@ def _sm_with(*devices: Device) -> StateManager:
 def _app(sm: Any, assets: Path = ASSETS) -> web.Application:
     router = MagicMock()
     router.notify_device_state = AsyncMock()
+    router.refresh_state = AsyncMock()
     return _build_app(sm, router, assets, default_allowed_hosts())
 
 

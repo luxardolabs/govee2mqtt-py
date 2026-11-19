@@ -391,8 +391,18 @@ def main() -> None:
 
     # Graceful shutdown on SIGTERM/SIGINT: cancelling run() lets its cleanup run
     # (web server, IoT and LAN clients, MQTT disconnect, pending re-registration).
+    def already_stopping() -> None:
+        logger.info("Already shutting down")
+
+    def stop() -> None:
+        # One shutdown: a later signal is acknowledged, never allowed to cancel
+        # the cleanup under way (nor, with no handler, to kill the process).
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, already_stopping)
+        main_task.cancel()
+
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, main_task.cancel)
+        loop.add_signal_handler(sig, stop)
 
     try:
         loop.run_until_complete(main_task)

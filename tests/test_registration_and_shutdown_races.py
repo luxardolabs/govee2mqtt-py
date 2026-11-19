@@ -14,6 +14,7 @@ import aiohttp
 import pytest
 
 import app.hass.router as router_mod
+import app.service.state_manager as sm_mod
 from app.platform_api.models import (
     DeviceCapabilityKind,
     DeviceCapabilityState,
@@ -194,3 +195,34 @@ async def test_web_request_at_shutdown_makes_no_platform_read() -> None:
 async def test_control_no_request_in_flight() -> None:
     after, dt = await _shutdown_with_web(False, 2.0)
     assert after == 0 and dt < 0.5
+
+
+async def test_web_control_answers_without_waiting_for_the_queued_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The refresh after a web command runs in the background, like the MQTT path."""
+    monkeypatch.setattr(sm_mod, "PLATFORM_STATE_MIN_INTERVAL", 3.0)
+    sm, router, mqtt, api = _rig()
+    dev = _add(sm, REAL_ID, _light_caps())
+
+    async def get_state(info: Any) -> HttpDeviceState:
+        return HttpDeviceState(sku=info.sku, device=info.device, capabilities=[])
+
+    api.get_device_state.side_effect = get_state
+    api.set_power_state.return_value = {}
+    await sm.poll_device(dev)  # the next read must wait out the window
+    port = _free_port()
+    runner = await start_web_server(sm, router, port, Path("/nonexistent"))
+    try:
+        async with aiohttp.ClientSession() as sess:
+            t0 = time.monotonic()
+            resp = await sess.post(
+                f"http://127.0.0.1:{port}/api/device/{REAL_TOPIC}/power/on", json={}
+            )
+            elapsed = time.monotonic() - t0
+            assert resp.status == 200
+        assert elapsed < 1.0, elapsed
+    finally:
+        await runner.cleanup()
+        await router.close()
+        await sm.close()
