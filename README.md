@@ -89,7 +89,7 @@ The built-in web dashboard is available at `http://<host>:8056`. It provides:
 - Scene activation
 - Auto-refreshes every 5 seconds
 
-The web UI has no login, so it refuses requests that another web page could make on your behalf. Device-changing calls are `POST` with a JSON body (`curl -X POST -H 'Content-Type: application/json' -d '{}' http://<host>:8056/api/device/<id>/power/on`), and a request whose `Host` is an unknown name is refused. That stops a malicious page using DNS rebinding to reach the UI. If you open the UI by a host name other than this machine's (for example a DNS alias), add it to `GOVEE_HTTP_ALLOWED_HOSTS`. Behind a reverse proxy, forward the browser's `Host` (nginx: `proxy_set_header Host $host;`) and list the name you browse the proxy by. A proxy that rewrites `Host` to `127.0.0.1` hides that name, and a rebinding page reaching the proxy can then read the device list.
+The web UI has no login, so it refuses requests that another web page could make on your behalf. Device-changing calls are `POST` with a JSON body (`curl -X POST -H 'Content-Type: application/json' -d '{}' http://<host>:8056/api/device/<id>/power/on`), and a request whose `Host` is an unknown name is refused. That stops a malicious page using DNS rebinding to reach the UI. If you open the UI by a host name other than this machine's (for example a DNS alias), add it to `GOVEE_HTTP_ALLOWED_HOSTS`. Behind a reverse proxy, forward the browser's `Host` with its port (nginx: `proxy_set_header Host $http_host;`, not `$host`, which drops the port) and list the name you browse the proxy by. A proxy that rewrites `Host` to `127.0.0.1` hides that name, and a rebinding page reaching the proxy can then read the device list.
 
 ## LAN Scanning
 

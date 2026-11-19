@@ -149,7 +149,9 @@ def _request_guard(
     @web.middleware
     async def guard(request: web.Request, handler: Handler) -> web.StreamResponse:
         try:
-            host = request.url.raw_host  # the A-label as sent, never decoded
+            host = (
+                request.url.raw_host
+            )  # yarl's encoded host: the A-label a browser sends
         except ValueError:  # a Host IDNA cannot encode (UnicodeError is a ValueError)
             raise web.HTTPBadRequest(text="malformed Host header") from None
         if not _host_allowed(host, allowed_hosts):

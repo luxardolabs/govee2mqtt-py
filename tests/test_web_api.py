@@ -489,6 +489,19 @@ class TestWebSecurity:
         assert resp.status == 403
         sm.device_power_on.assert_not_called()
 
+    async def test_proxy_forwarding_host_with_its_port_keeps_controls_working(
+        self, aiohttp_client: AiohttpClient, app: web.Application, sm: MagicMock
+    ) -> None:
+        # nginx `proxy_set_header Host $http_host;` in front, browsed by IP on a non-default port
+        client = await aiohttp_client(app)
+        resp = await client.post(
+            self.POWER_ON,
+            json={},
+            headers={"Host": "192.168.1.5:8080", "Origin": "http://192.168.1.5:8080"},
+        )
+        assert resp.status == 200
+        sm.device_power_on.assert_called_once()
+
     async def test_a_listed_ip_is_accepted_as_a_proxy_origin(
         self, aiohttp_client: AiohttpClient, tmp_path: Path
     ) -> None:
