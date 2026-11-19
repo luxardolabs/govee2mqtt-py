@@ -38,8 +38,9 @@ class Config:
         self.api_key: str = _require_config("GOVEE_API_KEY")
         self.mqtt_host: str = _require_config("GOVEE_MQTT_HOST")
         self.mqtt_port: int = int(_get_config("GOVEE_MQTT_PORT", "1883") or "1883")
-        self.mqtt_user: str | None = _get_config("GOVEE_MQTT_USER")
-        self.mqtt_password: str | None = _get_config("GOVEE_MQTT_PASSWORD")
+        # empty means none: the client connects anonymously rather than with an empty username
+        self.mqtt_user: str | None = _get_config("GOVEE_MQTT_USER") or None
+        self.mqtt_password: str | None = _get_config("GOVEE_MQTT_PASSWORD") or None
         self.hass_disco_prefix: str = (
             _get_config("GOVEE_HASS_DISCO_PREFIX", "homeassistant") or "homeassistant"
         )

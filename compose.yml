@@ -17,10 +17,11 @@ services:
       - govee2mqtt_py_data:/data
     # The broker comes from the env file compose interpolates: `.env` for a plain `docker compose up`
     # (the same values env_file gives), `.env.dev` for `make dev-deploy`, so the dev stack never
-    # reaches the broker in `.env`. A missing host fails the deploy rather than falling back to it.
+    # reaches the broker in `.env`. An env file with neither the host nor its _FILE fails the
+    # app's start rather than falling back to it.
     environment:
       - GOVEE_CACHE_DIR=/data
-      - GOVEE_MQTT_HOST=${GOVEE_MQTT_HOST:?set GOVEE_MQTT_HOST in the env file compose reads}
+      - GOVEE_MQTT_HOST=${GOVEE_MQTT_HOST:-}
       - GOVEE_MQTT_PORT=${GOVEE_MQTT_PORT:-1883}
       - GOVEE_MQTT_USER=${GOVEE_MQTT_USER:-}
       - GOVEE_MQTT_PASSWORD=${GOVEE_MQTT_PASSWORD:-}
