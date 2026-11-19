@@ -200,6 +200,7 @@ class HassRouter:
 
     async def _register_device_entities(self, device: Device) -> None:
         """Publish one device's non-light entity configs and record them."""
+        self._temperature_info[device.id] = []  # rebuilt by this registration
         regs: dict[str, list[str]] = {
             "switch": [],
             "sensor": [],
@@ -391,9 +392,7 @@ class HassRouter:
         await self.mqtt.publish_json(disco_topic, config, retain=True)
         regs["temperature"].append(cap.instance)
 
-        if device.id not in self._temperature_info:
-            self._temperature_info[device.id] = []
-        self._temperature_info[device.id].append(
+        self._temperature_info.setdefault(device.id, []).append(
             {
                 "instance": cap.instance,
                 "unit": unit,
@@ -486,7 +485,9 @@ class HassRouter:
 
         # Temperature entity states
         for temp_info in self._temperature_info.get(device.id, []):
-            val = build_temperature_state_payload(device, temp_info["instance"])
+            val = build_temperature_state_payload(
+                device, temp_info["instance"], temp_info["unit"]
+            )
             if val is not None:
                 await self.mqtt.publish(
                     f"gv2mqtt/{topic_id}/advise-set-temperature", val

@@ -496,12 +496,30 @@ class TestTemperatureStatePayload:
                 ],
             )
         )
-        result = build_temperature_state_payload(device, "targetTemperature")
+        result = build_temperature_state_payload(device, "targetTemperature", "F")
         assert result == "72"
+
+    def test_reported_unit_is_converted_to_the_entity_unit(self) -> None:
+        device = _make_device(device_type=DeviceType.HEATER)
+        device.set_http_device_state(
+            HttpDeviceState(
+                sku="H7160",
+                device="AA:BB:CC:DD:EE:FF:00:11",
+                capabilities=[
+                    DeviceCapabilityState(
+                        kind=DeviceCapabilityKind.TEMPERATURE_SETTING,
+                        instance="targetTemperature",
+                        state={"value": {"targetTemperature": 22, "unit": "Celsius"}},
+                    ),
+                ],
+            )
+        )
+        assert build_temperature_state_payload(device, "targetTemperature", "F") == "72"
+        assert build_temperature_state_payload(device, "targetTemperature", "C") == "22"
 
     def test_no_state(self) -> None:
         device = _make_device(device_type=DeviceType.HEATER)
-        result = build_temperature_state_payload(device, "targetTemperature")
+        result = build_temperature_state_payload(device, "targetTemperature", "C")
         assert result is None
 
 

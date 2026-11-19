@@ -355,6 +355,7 @@ async def run() -> None:
         poll_task.cancel()
         disco_task.cancel()
         await router.close()
+        await state_manager.close()
         await web_runner.cleanup()
         if iot_client:
             await iot_client.stop()

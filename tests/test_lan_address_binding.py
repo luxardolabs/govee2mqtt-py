@@ -293,3 +293,58 @@ async def test_account_light_takes_its_lan_address(
     lan.at[LATE_IP] = LATE_ID
     await lan.reply(LATE_ID, LATE_IP)
     assert lan.ip_of(LATE_ID) == LATE_IP
+
+
+async def test_device_listed_later_as_a_heater_loses_lan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lights only, also when an account re-read changes what a LAN-created device is."""
+    lan = await _lan(monkeypatch)
+    new_id = "AA:BB:CC:DD:EE:FF:00:09"
+    await lan.reply(
+        new_id, ATTACKER, sku="H7131"
+    )  # LAN-only until the account lists it
+    heater = _info(new_id, "New heater", DeviceType.HEATER, "H7131")
+    monkeypatch.setattr(
+        lan.sm.api_client, "get_devices", AsyncMock(return_value=[heater])
+    )
+    await lan.sm.enumerate_devices()
+    dev = lan.sm.get_device_by_id(new_id)
+    assert dev is not None and dev.lan_device is None
+    assert new_id not in lan.lan._known_devices
+
+
+async def test_move_check_table_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_mod, "_MAX_MOVE_CHECKS", 64)
+    lan = await _lan(monkeypatch)
+    for i in range(300):
+        ip = f"10.1.{i // 250}.{i % 250 + 1}"
+        lan.at[ip] = A_ID  # every sender answers as A; A's own address still does too
+        lan.send(A_ID, ip)
+        for _ in range(4):
+            await asyncio.sleep(0)
+    await asyncio.sleep(SETTLE)
+    assert lan.ip_of(A_ID) == A_IP
+    assert len(lan.lan._move_checks) <= 64
+
+
+async def test_id_case_variant_is_the_same_device(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lan = await _lan(monkeypatch)
+    before = len(lan.sm.all_devices())
+    await lan.reply(A_ID.lower(), ATTACKER)
+    assert len(lan.sm.all_devices()) == before
+    assert lan.ip_of(A_ID) == A_IP
+
+
+async def test_one_datagram_back_per_forged_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lan = await _lan(monkeypatch)
+    lan.sent.clear()
+    await lan.reply(A_ID, "192.0.2.50")  # names a known light from a new sender
+    assert lan.sent == [("192.0.2.50", SCAN_PORT)]
+    lan.sent.clear()
+    await lan.reply(LATE_ID, "192.0.2.51")  # first reply naming an account light
+    assert lan.sent == [("192.0.2.51", CMD_PORT)]

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from app.device.device import Device
 from app.platform_api.client import GoveeApiClient
-from app.platform_api.models import HttpDeviceInfo
+from app.platform_api.models import DeviceType, HttpDeviceInfo
 
 if TYPE_CHECKING:
     from app.iot_api.client import IotClient
@@ -141,6 +141,16 @@ class StateManager:
                 continue
             device = self.get_or_create_device(info.sku, info.device)
             device.set_http_device_info(info)
+            if device.lan_device is not None and (
+                info.device_type != DeviceType.LIGHT
+                or device.lan_device.sku != info.sku
+            ):
+                # Only lights use LAN control, and the LAN reply must name the
+                # model the account lists: otherwise the device is cloud-only.
+                logger.warning("Dropping LAN control of %s: not a LAN light", device)
+                device.clear_lan_device()
+                if self._lan_client is not None:
+                    self._lan_client.forget(device.id)
         logger.info(
             "Discovered %d devices (%d virtual groups skipped)",
             len(devices) - skipped,
@@ -224,6 +234,14 @@ class StateManager:
         # shield: one caller giving up does not cancel the read the others share
         return await asyncio.shield(pending)
 
+    async def close(self) -> None:
+        """Cancel queued Platform API reads (shutdown)."""
+        reads = list(self._pending_reads.values())
+        self._pending_reads.clear()
+        for task in reads:
+            task.cancel()
+        await asyncio.gather(*reads, return_exceptions=True)
+
     async def _queued_read(self, device: Device) -> bool:
         lock = self._read_locks.setdefault(device.id, asyncio.Lock())
         async with lock:
@@ -272,9 +290,9 @@ class StateManager:
 
     def topic_id_taken(self, device_id: str) -> bool:
         """Whether another device already answers to *device_id*'s MQTT topic id."""
-        topic_id = device_id.replace(":", "").replace(" ", "")
+        topic_id = device_id.replace(":", "").replace(" ", "").upper()
         return any(
-            d.id != device_id and d.topic_safe_id() == topic_id
+            d.id != device_id and d.topic_safe_id().upper() == topic_id
             for d in self._devices.values()
         )
 

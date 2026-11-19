@@ -316,6 +316,8 @@ class LanClient:
                     for k, t in self._move_checks.items()
                     if now - t < _MOVE_CHECK_INTERVAL
                 }
+                if len(self._move_checks) >= _MAX_MOVE_CHECKS:
+                    return  # too many senders at once: drop until checks age out
             self._move_checks[key] = now
 
         self._binding.add(device_id)
@@ -356,6 +358,10 @@ class LanClient:
                     )
         finally:
             self._binding.discard(device_id)
+
+    def forget(self, device_id: str) -> None:
+        """Drop *device_id*'s LAN binding, so only a new reply can bind it again."""
+        self._known_devices.pop(device_id, None)
 
     async def address_answers_as(
         self, ip: str, device_id: str, timeout: float | None = None

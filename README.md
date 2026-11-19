@@ -95,7 +95,7 @@ Every response carries a Content-Security-Policy that allows script and styles o
 
 ## LAN Control
 
-Govee's LAN API has no authentication, so the bridge treats every LAN reply as a claim to check. Only lights use LAN control: any other device the account lists (heaters, humidifiers, appliances) is always controlled through the cloud. A light's LAN address is the one that answers a direct scan with that light's id. When a reply names a known light from a new address, the bridge asks both addresses again, and the light moves only when the new address answers as it and the old one no longer does. A host on your LAN that answers scans as one of your lights while that light is unplugged can still take its LAN control; it could already switch your LAN lights directly.
+Govee's LAN API has no authentication, so the bridge treats every LAN reply as a claim to check. Only lights use LAN control: any other device the account lists (heaters, humidifiers, appliances) is always controlled through the cloud. A light's LAN address is the one that answers a direct scan with that light's id. When a reply names a known light from a new address, the bridge asks both addresses again, and the light moves only when the new address answers as it and the old one no longer does. LAN control of lights trusts the hosts on your LAN: a host that forges LAN replies (spoofed sender addresses included) can redirect or block the bridge's LAN control of a light, which it could already do by sending your lights commands directly. It cannot move a heater, humidifier or appliance off the cloud, make the bridge send it more than one packet per reply, or affect the web UI or Home Assistant beyond that light.
 
 ## LAN Scanning
 

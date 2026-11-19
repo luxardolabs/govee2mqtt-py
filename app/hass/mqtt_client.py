@@ -99,6 +99,12 @@ class MqttClient:
 
     async def disconnect(self) -> None:
         if self._client:
+            # A clean DISCONNECT makes the broker discard the last will, so the
+            # offline state is published here, before leaving.
+            try:
+                await self._client.publish(AVAILABILITY_TOPIC, "offline", retain=True)
+            except aiomqtt.MqttError:
+                logger.warning("Could not publish offline before disconnecting")
             try:
                 await self._client.__aexit__(None, None, None)
             except Exception:

@@ -125,8 +125,13 @@ def build_temperature_number_config(
 def build_temperature_state_payload(
     device: Device,
     instance: str,
+    unit: str,
 ) -> str | None:
-    """Return the current target temperature as a string, or None."""
+    """Return the current target temperature in *unit* ("C" or "F"), or None.
+
+    The device reports it in the unit its state names, or else in the unit its
+    capability declares.
+    """
     if not device.http_device_state:
         return None
 
@@ -135,11 +140,31 @@ def build_temperature_state_payload(
         return None
 
     state_val = cap_state.state.get("value")
+    reported_unit: object = None
     if isinstance(state_val, dict):
-        temp = state_val.get("targetTemperature")
-        if temp is not None:
-            return str(int(temp))
-    elif isinstance(state_val, (int, float)):
-        return str(int(state_val))
+        temp = state_val.get("targetTemperature", state_val.get("temperature"))
+        reported_unit = state_val.get("unit")
+    else:
+        temp = state_val
+    if isinstance(temp, bool) or not isinstance(temp, (int, float)):
+        return None
 
+    from_unit = (
+        _unit_letter(reported_unit) or _capability_unit(device, instance) or unit
+    )
+    return str(round(convert_temperature(temp, from_unit, unit)))
+
+
+def _unit_letter(name: object) -> str | None:
+    if isinstance(name, str):
+        if "celsius" in name.lower():
+            return "C"
+        if "fahrenheit" in name.lower():
+            return "F"
     return None
+
+
+def _capability_unit(device: Device, instance: str) -> str | None:
+    cap = device.get_capability_by_instance(instance)
+    constraints = parse_temperature_constraints(cap) if cap else None
+    return constraints[2] if constraints else None

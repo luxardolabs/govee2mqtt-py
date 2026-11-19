@@ -15,6 +15,7 @@ import pytest
 
 import app.main as main_mod
 import app.service.state_manager as sm_mod
+from app.hass.mqtt_client import AVAILABILITY_TOPIC, MqttClient
 from app.hass.router import HassRouter
 from app.hass.temperature import settable_unit, target_temperature_range
 from app.lan_api.client import LanClient
@@ -22,8 +23,10 @@ from app.lan_api.models import LanDevice
 from app.platform_api.models import (
     DeviceCapability,
     DeviceCapabilityKind,
+    DeviceCapabilityState,
     DeviceParameters,
     DeviceType,
+    HttpDeviceState,
     IntegerRange,
     StructField,
 )
@@ -341,3 +344,120 @@ def test_control_mqtt_disconnect_runs_cleanup(monkeypatch: pytest.MonkeyPatch) -
     closed = _patch_run(monkeypatch, sigterm=False)
     main_mod.main()
     assert closed.call_count == 1
+
+
+# ---------------------------------------------------------------- re-registration and heater state
+
+
+def _heater_state(value: int, unit: str = "Celsius") -> HttpDeviceState:
+    return HttpDeviceState(
+        sku="H6072",
+        device=REAL_ID,
+        capabilities=[
+            DeviceCapabilityState(
+                kind=DeviceCapabilityKind.TEMPERATURE_SETTING,
+                instance="targetTemperature",
+                state={"value": {"targetTemperature": value, "unit": unit}},
+            ),
+        ],
+    )
+
+
+async def _advise_count(registrations: int) -> int:
+    sm, router, mqtt, api = _rig()
+    dev = _add(sm, REAL_ID, _heater(5, 35, "Celsius"), device_type=DeviceType.HEATER)
+    dev.set_http_device_state(_heater_state(22))
+    for _ in range(registrations):
+        await router.register_with_hass()
+    mqtt.published.clear()
+    await router.notify_device_state(dev)
+    advise = f"gv2mqtt/{REAL_TOPIC}/advise-set-temperature"
+    return sum(1 for t, _p, _r in mqtt.published if t == advise)
+
+
+async def test_reregistration_does_not_multiply_temperature_publishes() -> None:
+    assert await _advise_count(5) == 1
+
+
+async def test_control_single_registration_one_publish() -> None:
+    assert await _advise_count(1) == 1
+
+
+async def _advise_after_command(
+    scale: str, cmd: str
+) -> tuple[dict[str, Any], list[str]]:
+    sm, router, mqtt, api = _rig()
+    sm.temperature_scale = scale
+    _add(sm, REAL_ID, _heater(5, 35, "Celsius"), device_type=DeviceType.HEATER)
+
+    async def get_state(info: Any) -> HttpDeviceState:
+        return _heater_state(22)  # the cloud reports 22 C (71.6 F)
+
+    api.get_device_state.side_effect = get_state
+    await router.register_with_hass()
+    cfg: dict[str, Any] = next(
+        json.loads(p)
+        for t, p, _ in mqtt.published
+        if t.endswith("/config") and "temperature-targetTemperature" in t
+    )
+    mqtt.published.clear()
+    await router.dispatch_message(cfg["command_topic"], cmd)
+    await asyncio.gather(*router._refresh_tasks.values())
+    advise = [
+        p
+        for t, p, _ in mqtt.published
+        if t == f"gv2mqtt/{REAL_TOPIC}/advise-set-temperature"
+    ]
+    return cfg, advise
+
+
+async def test_heater_state_is_published_in_the_entity_unit() -> None:
+    cfg, advise = await _advise_after_command("F", "72")
+    assert cfg["unit_of_measurement"] == "\u00b0F"
+    assert advise == ["72", "72"]  # the command's echo, then the device's 22 C as F
+
+
+async def test_control_heater_state_same_unit() -> None:
+    cfg, advise = await _advise_after_command("C", "22")
+    assert advise == ["22", "22"]
+
+
+# ---------------------------------------------------------------- shutdown
+
+
+async def test_no_platform_read_after_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """run()'s cleanup cancels the queued read; nothing reaches the closed client."""
+    monkeypatch.setattr(sm_mod, "PLATFORM_STATE_MIN_INTERVAL", 0.3)
+    sm, router, mqtt, api = _rig()
+    dev = _add(sm, REAL_ID, _light_caps())
+    closed = {"v": False}
+    after = {"n": 0}
+
+    async def get_state(info: Any) -> HttpDeviceState:
+        if closed["v"]:
+            after["n"] += 1
+        return HttpDeviceState(sku=info.sku, device=info.device, capabilities=[])
+
+    api.get_device_state.side_effect = get_state
+    await sm.poll_device(dev)  # the next read waits out the window
+    await router.dispatch_message(f"gv2mqtt/{REAL_TOPIC}/request-platform-data", "")
+    await asyncio.sleep(0.01)
+    await router.close()
+    await sm.close()
+    closed["v"] = True
+    await asyncio.sleep(0.4)
+    assert after["n"] == 0
+
+
+async def test_clean_disconnect_publishes_offline_first() -> None:
+    """A clean MQTT DISCONNECT discards the last will, so offline is published first."""
+    client = MqttClient("broker")
+    calls: list[tuple[str, Any]] = []
+    fake = MagicMock()
+    fake.publish = AsyncMock(
+        side_effect=lambda topic, payload, **kw: calls.append((topic, payload))
+    )
+    fake.__aexit__ = AsyncMock(side_effect=lambda *a: calls.append(("exit", None)))
+    client._client = fake
+    await client.disconnect()
+    assert calls == [(AVAILABILITY_TOPIC, "offline"), ("exit", None)]

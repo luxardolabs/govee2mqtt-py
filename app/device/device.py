@@ -148,6 +148,12 @@ class Device:
         self.last_http_device_state_update = datetime.now(UTC)
         self._clear_scene_if_color_changed()
 
+    def clear_lan_device(self) -> None:
+        self.lan_device = None
+        self.last_lan_device_update = None
+        self.lan_device_status = None
+        self.last_lan_device_status_update = None
+
     def set_lan_device(self, lan_dev: LanDevice) -> None:
         self.lan_device = lan_dev
         self.last_lan_device_update = datetime.now(UTC)

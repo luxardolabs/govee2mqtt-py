@@ -89,7 +89,7 @@ class LanDevice:
             return None
         return cls(
             ip=sender_ip,
-            device=device,
+            device=device.upper(),  # ids are compared as the account spells them
             sku=sku,
             ble_version_hard=_str_field(data, "bleVersionHard"),
             ble_version_soft=_str_field(data, "bleVersionSoft"),
