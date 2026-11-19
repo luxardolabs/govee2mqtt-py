@@ -6,11 +6,13 @@ import asyncio
 import logging
 import signal
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app import __version__
 from app.config import Config
 from app.core.logging_config import configure_logging
+from app.device.device import Device
 from app.hass.mqtt_client import MqttClient
 from app.hass.router import HASS_REGISTER_DELAY, HassRouter
 from app.iot_api.client import (
@@ -33,6 +35,15 @@ POLL_INTERVAL = 30  # seconds
 # LAN devices the Platform API does not list are polled over LAN only. This bounds
 # how many a LAN host can add by answering scans with made-up ids.
 MAX_LAN_ONLY_DEVICES = 32
+
+# A device known at one LAN address is believed to have moved only after it has
+# not answered there for this long, and the new address answers a status query.
+LAN_MOVE_QUIET = timedelta(seconds=90)
+
+# A reply from a new or moved device is answered with ONE status request: the
+# sender may be forged, so the bridge must not send it a stream of datagrams.
+# A missed answer is filled in by the periodic poll.
+LAN_PROBE_TIMEOUT = 1.0
 
 
 async def periodic_state_poll(state_manager: StateManager, router: HassRouter) -> None:
@@ -69,6 +80,47 @@ async def mqtt_message_loop(mqtt: MqttClient, router: HassRouter) -> None:
             logger.exception("Error dispatching %s: %s", topic, exc)
 
 
+async def _move_lan_device(
+    lan_client: LanClient, device: Device, lan_dev: LanDevice
+) -> bool:
+    """Whether *device*, known at one LAN address, has really moved to *lan_dev*'s.
+
+    The LAN protocol is unauthenticated, so a reply naming a known device from a
+    new address is believed only when the device has stopped answering where it
+    was, the reply claims the same model, and the new address answers a status
+    query itself.
+    """
+    current = device.lan_device
+    assert current is not None
+    if lan_dev.sku != current.sku:
+        logger.warning(
+            "Ignoring LAN reply from %s claiming %s as %s (it answered as %s)",
+            lan_dev.ip,
+            lan_dev.device,
+            lan_dev.sku,
+            current.sku,
+        )
+        return False
+    last_answer = device.last_lan_device_status_update
+    if last_answer is not None and datetime.now(UTC) - last_answer < LAN_MOVE_QUIET:
+        logger.warning(
+            "Ignoring LAN reply from %s for %s: it still answers at %s",
+            lan_dev.ip,
+            device,
+            current.ip,
+        )
+        return False
+    status = await lan_client.query_status(
+        lan_dev, timeout=LAN_PROBE_TIMEOUT, retry_interval=LAN_PROBE_TIMEOUT
+    )
+    if status is None:
+        return False
+    device.set_lan_device(lan_dev)
+    device.set_lan_device_status(status)
+    logger.warning("LAN device %s moved from %s to %s", device, current.ip, lan_dev.ip)
+    return True
+
+
 async def start_lan_client(
     config: Config, state_manager: StateManager
 ) -> LanClient | None:
@@ -82,7 +134,7 @@ async def start_lan_client(
         broadcast_global=config.lan_broadcast_global,
     )
 
-    async def on_device_discovered(lan_dev: LanDevice) -> None:
+    async def on_device_discovered(lan_dev: LanDevice) -> bool:
         device = state_manager.get_device_by_id(lan_dev.device)
         if device is None and state_manager.topic_id_taken(lan_dev.device):
             # Another device already owns this id's MQTT topics: commands and state
@@ -92,7 +144,7 @@ async def start_lan_client(
                 lan_dev.device,
                 lan_dev.ip,
             )
-            return
+            return False
         if device is None:
             if state_manager.lan_only_device_count() >= MAX_LAN_ONLY_DEVICES:
                 logger.warning(
@@ -101,7 +153,7 @@ async def start_lan_client(
                     lan_dev.ip,
                     MAX_LAN_ONLY_DEVICES,
                 )
-                return
+                return False
             # A LAN device the account does not list: create it from LAN info
             device = state_manager.get_or_create_device(lan_dev.sku, lan_dev.device)
         elif device.http_device_info is not None and lan_dev.sku != device.sku:
@@ -113,13 +165,17 @@ async def start_lan_client(
                 lan_dev.sku,
                 device.sku,
             )
-            return
+            return False
+        elif device.lan_device is not None:
+            return await _move_lan_device(lan_client, device, lan_dev)
         device.set_lan_device(lan_dev)
         logger.info("LAN discovered: %s at %s", device, lan_dev.ip)
 
         # Query initial status
         try:
-            status = await lan_client.query_status(lan_dev, timeout=5.0)
+            status = await lan_client.query_status(
+                lan_dev, timeout=LAN_PROBE_TIMEOUT, retry_interval=LAN_PROBE_TIMEOUT
+            )
             if status is not None:
                 device.set_lan_device_status(status)
                 logger.info(
@@ -133,6 +189,7 @@ async def start_lan_client(
                 )
         except Exception as exc:
             logger.warning("  Failed to get initial LAN status: %s", exc)
+        return True
 
     try:
         await lan_client.start(on_device_discovered)
@@ -335,6 +392,7 @@ async def run() -> None:
     finally:
         poll_task.cancel()
         disco_task.cancel()
+        await router.close()
         await web_runner.cleanup()
         if iot_client:
             await iot_client.stop()

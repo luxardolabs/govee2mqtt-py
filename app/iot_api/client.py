@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import ssl
+import tempfile
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -72,14 +73,21 @@ def _is_valid_pem_certificate(path: Path) -> bool:
 
 
 def _write_atomic(path: Path, data: bytes, mode: int) -> None:
-    """Write *data* to *path* with permissions *mode*, replacing it in one step."""
-    tmp = path.with_name(f".{path.name}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "wb") as fh:
-        # O_CREAT's mode is filtered by the umask and ignored for an existing file.
-        os.fchmod(fh.fileno(), mode)
-        fh.write(data)
-    os.replace(tmp, path)
+    """Write *data* to *path* with permissions *mode*, replacing it in one step.
+
+    The temporary file is created fresh (mkstemp: O_EXCL, never through a link)
+    beside *path*, with *mode* set before any data is written.
+    """
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            os.fchmod(fh.fileno(), mode)
+            fh.write(data)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp_name)
+        raise
 
 
 async def download_amazon_root_ca(ca_path: Path) -> None:
@@ -187,7 +195,13 @@ class IotClient:
         )
 
         await client.__aenter__()
-        await client.subscribe(self._account_topic, qos=0)
+        try:
+            await client.subscribe(self._account_topic, qos=0)
+        except BaseException:
+            # A failed or cancelled subscribe must not leave the connection open.
+            with contextlib.suppress(aiomqtt.MqttError):
+                await client.__aexit__(None, None, None)
+            raise
         logger.info(
             "IoT MQTT connected to %s, subscribed to %s",
             self._endpoint,
@@ -263,47 +277,49 @@ class IotClient:
 
         logger.info("IoT client stopped")
 
+    def _connected_client(self) -> aiomqtt.Client:
+        """The live connection; raises while there is none (stopped, or reconnecting)
+        so the caller falls back to the next transport instead of dropping the command."""
+        if self._client is None:
+            raise aiomqtt.MqttError("IoT MQTT is not connected")
+        return self._client
+
     async def request_status(self, device_topic: str) -> None:
         """Request current status from a device via IoT."""
-        if self._client is None:
-            return
+        client = self._connected_client()
         msg = _build_iot_message("status", cmd_version=2, msg_type=0)
-        await self._client.publish(device_topic, msg, qos=0)
+        await client.publish(device_topic, msg, qos=0)
 
     async def send_power(self, device_topic: str, on: bool, sku: str = "") -> None:
         """Send power on/off command."""
-        if self._client is None:
-            return
+        client = self._connected_client()
         if sku in _QUIRK_POWER_SKUS:
             val = _QUIRK_POWER_ON if on else _QUIRK_POWER_OFF
         else:
             val = 1 if on else 0
         msg = _build_iot_message("turn", {"val": val})
-        await self._client.publish(device_topic, msg, qos=0)
+        await client.publish(device_topic, msg, qos=0)
 
     async def send_brightness(self, device_topic: str, percent: int) -> None:
         """Send brightness command (0-100)."""
-        if self._client is None:
-            return
+        client = self._connected_client()
         msg = _build_iot_message("brightness", {"val": percent})
-        await self._client.publish(device_topic, msg, qos=0)
+        await client.publish(device_topic, msg, qos=0)
 
     async def send_color_rgb(self, device_topic: str, r: int, g: int, b: int) -> None:
         """Send RGB color command."""
-        if self._client is None:
-            return
+        client = self._connected_client()
         msg = _build_iot_message(
             "colorwc",
             {"color": {"r": r, "g": g, "b": b}, "colorTemInKelvin": 0},
         )
-        await self._client.publish(device_topic, msg, qos=0)
+        await client.publish(device_topic, msg, qos=0)
 
     async def send_color_temperature(self, device_topic: str, kelvin: int) -> None:
         """Send color temperature command."""
-        if self._client is None:
-            return
+        client = self._connected_client()
         msg = _build_iot_message(
             "colorwc",
             {"color": {"r": 0, "g": 0, "b": 0}, "colorTemInKelvin": kelvin},
         )
-        await self._client.publish(device_topic, msg, qos=0)
+        await client.publish(device_topic, msg, qos=0)

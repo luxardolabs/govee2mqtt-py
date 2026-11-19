@@ -247,6 +247,20 @@ async def test_control_single_online_registers_once(
     assert reg.await_count == 1
 
 
+async def test_shutdown_cancels_a_pending_reregistration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sm, router, _mqtt, _api_ = _rig()
+    _add(sm, REAL_ID, _light_caps())
+    reg = _stub_register(router, monkeypatch)
+    await _drive_loop(router, [("homeassistant/status", b"online")])
+    task = router._reregister_task
+    assert task is not None and not task.done()
+    await router.close()
+    assert task.cancelled()
+    assert reg.await_count == 0
+
+
 # ======================================================================
 # F2: request-platform-data has no rate limit: 1 message = 1 cloud API call
 # ======================================================================

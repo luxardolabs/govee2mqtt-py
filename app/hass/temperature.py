@@ -6,6 +6,7 @@ capabilities. Temperature value + unit are parsed from the STRUCT fields.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from app.device.device import Device
@@ -43,26 +44,30 @@ def parse_temperature_constraints(
     return None
 
 
-def convert_temperature(value: int, from_unit: str, to_unit: str) -> int:
-    """Convert a whole-degree temperature between "C" and "F"."""
+def convert_temperature(value: float, from_unit: str, to_unit: str) -> float:
+    """Convert a temperature between "C" and "F"."""
     if from_unit == to_unit:
         return value
     if to_unit == "F":
-        return round(value * 9 / 5 + 32)
-    return round((value - 32) * 5 / 9)
+        return value * 9 / 5 + 32
+    return (value - 32) * 5 / 9
 
 
 def target_temperature_range(
     cap: DeviceCapability, unit: str
 ) -> tuple[int, int] | None:
-    """The capability's settable range, expressed in *unit* ("C" or "F")."""
+    """The capability's settable range in whole degrees of *unit* ("C" or "F").
+
+    A converted end is rounded inward, so every value in the range converts back
+    inside the device's own range.
+    """
     constraints = parse_temperature_constraints(cap)
     if constraints is None:
         return None
     low, high, device_unit = constraints
     return (
-        convert_temperature(low, device_unit, unit),
-        convert_temperature(high, device_unit, unit),
+        math.ceil(convert_temperature(low, device_unit, unit)),
+        math.floor(convert_temperature(high, device_unit, unit)),
     )
 
 

@@ -83,6 +83,12 @@ async function apiCall(url, method = 'GET') {
   } catch (err) { console.error('Fetch error:', err); return null; }
 }
 
+// A URL path cannot carry "." or ".." as a segment (browsers resolve them away,
+// even percent-encoded), so such an id or scene name cannot be addressed.
+function pathSafe(segment) {
+  return segment !== '' && segment !== '.' && segment !== '..';
+}
+
 function deviceUrl(deviceId, suffix) {
   return '/api/device/' + encodeURIComponent(deviceId) + '/' + suffix;
 }
@@ -118,7 +124,7 @@ function setBrightness(deviceId, level) {
 }
 
 function setScene(deviceId, sceneName) {
-  if (!sceneName) return;
+  if (!pathSafe(sceneName)) return;
   optimisticUpdate(deviceId, { scene: sceneName });
   apiCall(deviceUrl(deviceId, 'scene/' + encodeURIComponent(sceneName)), 'POST');
 }
@@ -129,7 +135,7 @@ async function populateScenes(selectEl, deviceId) {
   if (selectEl.dataset.loaded) return;
   if (!sceneCache.has(deviceId)) {
     const scenes = await apiCall(deviceUrl(deviceId, 'scenes'));
-    sceneCache.set(deviceId, (Array.isArray(scenes) ? scenes : []).filter(s => typeof s === 'string' && s !== ''));
+    sceneCache.set(deviceId, (Array.isArray(scenes) ? scenes : []).filter(s => typeof s === 'string' && pathSafe(s)));
   }
   selectEl.dataset.loaded = '1';
   selectEl.replaceChildren(el('option', '', '-- scene --'));
@@ -155,6 +161,7 @@ function sourceBadge(source) {
 
 function renderDeviceRow(device) {
   const id = text(device.id);
+  const controllable = pathSafe(id);
   const s = device.state && typeof device.state === 'object' ? device.state : null;
   const isOn = Boolean(s && s.on);
   const hex = rgbToHex(s ? s.color : null);
@@ -188,7 +195,7 @@ function renderDeviceRow(device) {
   const powerCell = el('td', 'px-4 py-3 text-center');
   const toggle = el('div', 'toggle inline-block' + (isOn ? ' on' : ''));
   toggle.appendChild(el('div', 'knob'));
-  toggle.addEventListener('click', () => togglePower(id, isOn));
+  if (controllable) toggle.addEventListener('click', () => togglePower(id, isOn));
   powerCell.appendChild(toggle);
 
   // Colour
@@ -200,6 +207,7 @@ function renderDeviceRow(device) {
   picker.type = 'color';
   picker.value = hex;
   picker.title = hex;
+  picker.disabled = !controllable;
   picker.addEventListener('change', () => setColor(id, picker.value));
   swatch.appendChild(picker);
   colorCell.appendChild(swatch);
@@ -213,6 +221,7 @@ function renderDeviceRow(device) {
   slider.max = '100';
   slider.value = String(brightness);
   slider.title = brightness + '%';
+  slider.disabled = !controllable;
   slider.addEventListener('change', () => setBrightness(id, slider.value));
   brightWrap.append(slider, el('span', 'text-[11px] text-gray-500 w-8 text-right font-mono', brightness + '%'));
   brightCell.appendChild(brightWrap);
@@ -223,6 +232,7 @@ function renderDeviceRow(device) {
   const current = el('option', '', scene || '-- scene --');
   current.value = '';
   select.appendChild(current);
+  select.disabled = !controllable;
   select.addEventListener('change', () => setScene(id, select.value));
   select.addEventListener('focus', () => populateScenes(select, id));
   sceneCell.appendChild(select);

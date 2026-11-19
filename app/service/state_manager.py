@@ -162,8 +162,12 @@ class StateManager:
     # Polling
     # ------------------------------------------------------------------
 
-    async def poll_device(self, device: Device) -> bool:
-        """Fetch current state — prefer LAN, then IoT, then Platform API."""
+    async def poll_device(self, device: Device, *, after_command: bool = False) -> bool:
+        """Fetch current state — prefer LAN, then IoT, then Platform API.
+
+        A Platform API read is skipped when the device was read moments ago,
+        unless *after_command*: the state just changed, so it is always read.
+        """
         # Try LAN first (saves Platform API quota)
         if self._can_use_lan(device):
             try:
@@ -201,15 +205,19 @@ class StateManager:
         # Fall back to Platform API
         if not device.http_device_info:
             return False
-        loop_now = asyncio.get_running_loop().time()
+        loop = asyncio.get_running_loop()
         last_read = self._platform_read_at.get(device.id)
-        if last_read is not None and loop_now - last_read < PLATFORM_STATE_MIN_INTERVAL:
+        if (
+            not after_command
+            and last_read is not None
+            and loop.time() - last_read < PLATFORM_STATE_MIN_INTERVAL
+        ):
             # Read moments ago: the account's daily quota is shared, so a burst of
-            # refresh requests (or commands) costs one state read, not one each.
+            # refresh requests costs one state read, not one each.
             return True
-        self._platform_read_at[device.id] = loop_now
         try:
             state = await self._api_client.get_device_state(device.http_device_info)
+            self._platform_read_at[device.id] = loop.time()
             device.set_http_device_state(state)
             device.set_last_polled()
             return True

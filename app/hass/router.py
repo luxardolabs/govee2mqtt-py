@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -905,7 +906,7 @@ class HassRouter:
 
     async def _post_command_state_update(self, device: Device) -> None:
         """Poll device state and publish update after a command."""
-        await self.state_manager.poll_device(device)
+        await self.state_manager.poll_device(device, after_command=True)
         await self.notify_device_state(device)
 
     # ------------------------------------------------------------------
@@ -926,6 +927,14 @@ class HassRouter:
             if self._reregister_task is not None and not self._reregister_task.done():
                 self._reregister_task.cancel()
             self._reregister_task = asyncio.create_task(self._reregister_after_delay())
+
+    async def close(self) -> None:
+        """Cancel a pending re-registration (shutdown)."""
+        task, self._reregister_task = self._reregister_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     async def _reregister_after_delay(self) -> None:
         await asyncio.sleep(HASS_REGISTER_DELAY)

@@ -42,12 +42,17 @@ _STATUS_TIMEOUT = 10.0  # total deadline
 # this bound is dropped, so a flood of forged ids cannot grow memory without limit.
 _MAX_KNOWN_DEVICES = 256
 
+# A known id answering from a new address is offered to the bridge at most this
+# often, in seconds, so alternating forged replies cannot start a query each.
+_MOVE_ATTEMPT_INTERVAL = 30.0
+
 # Post-control poll
 _POLL_INTERVAL = 0.1  # 100ms
 _POLL_TIMEOUT = 5.0
 
 # Callback type: async fn(LanDevice) -> None
-OnDeviceDiscovered = Callable[[LanDevice], Coroutine[Any, Any, None]]
+# Returns whether the bridge accepted the device at that address.
+OnDeviceDiscovered = Callable[[LanDevice], Coroutine[Any, Any, bool]]
 
 
 class _LanProtocol(asyncio.DatagramProtocol):
@@ -86,7 +91,10 @@ class LanClient:
         self._backoff = _INITIAL_BACKOFF
 
         # Status response multiplexing: device_ip -> Queue of LanDeviceStatus
-        self._status_waiters: dict[str, asyncio.Queue[LanDeviceStatus]] = {}
+        # Every query waiting on an IP gets each status that IP sends.
+        # Event-loop time of the last move offered to the bridge, per device id
+        self._move_attempts: dict[str, float] = {}
+        self._status_waiters: dict[str, list[asyncio.Queue[LanDeviceStatus]]] = {}
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -241,11 +249,12 @@ class LanClient:
             self._handle_status_response(payload, sender_ip)
 
     async def _handle_scan_response(self, data: dict[str, Any], sender_ip: str) -> None:
-        """Process a scan response: register the device and notify the callback.
+        """Process a scan response: offer a new device, or a moved one, to the bridge.
 
-        The callback runs for a new id, and again when a known id answers from a
-        different address, so a device that moved (or a forged reply that raced
-        it) is corrected by the device's next reply.
+        A known id keeps its address. One answering from another address is offered
+        to the callback at most once per _MOVE_ATTEMPT_INTERVAL, and the callback
+        decides whether the device really moved. Only accepted devices are
+        remembered, so refused ids do not fill the bound.
         """
         lan_dev = LanDevice.from_scan_response(data, sender_ip)
         if lan_dev is None:
@@ -255,6 +264,8 @@ class LanClient:
             return
 
         previous = self._known_devices.get(lan_dev.device)
+        if previous is not None and previous.ip == lan_dev.ip:
+            return
         if previous is None and len(self._known_devices) >= _MAX_KNOWN_DEVICES:
             logger.warning(
                 "Ignoring LAN device %s at %s: %d devices already known",
@@ -263,36 +274,38 @@ class LanClient:
                 _MAX_KNOWN_DEVICES,
             )
             return
-        if previous is not None and previous.ip != lan_dev.ip:
-            logger.warning(
-                "LAN device %s now answers from %s (was %s)",
-                lan_dev.device,
-                lan_dev.ip,
-                previous.ip,
-            )
-        self._known_devices[lan_dev.device] = lan_dev
+        if previous is not None:
+            now = asyncio.get_running_loop().time()
+            last_try = self._move_attempts.get(lan_dev.device)
+            if last_try is not None and now - last_try < _MOVE_ATTEMPT_INTERVAL:
+                return
+            self._move_attempts[lan_dev.device] = now
 
-        changed = previous is None or previous.ip != lan_dev.ip
-        if changed and self._on_device_discovered:
+        accepted = True
+        if self._on_device_discovered:
             try:
-                await self._on_device_discovered(lan_dev)
+                accepted = await self._on_device_discovered(lan_dev)
             except Exception as exc:
                 logger.exception(
                     "Error in discovery callback for %s: %s", lan_dev.device, exc
                 )
+                accepted = False
+        if accepted:
+            self._known_devices[lan_dev.device] = lan_dev
 
     def _handle_status_response(self, data: dict[str, Any], sender_ip: str) -> None:
         """Deliver a devStatus to the waiter for this IP, if one is waiting."""
-        queue = self._status_waiters.get(sender_ip)
-        if queue is None:
+        queues = self._status_waiters.get(sender_ip)
+        if not queues:
             return
         try:
             status = LanDeviceStatus.from_status_response(data)
         except ValueError as exc:
             logger.debug("Ignoring malformed devStatus from %s: %s", sender_ip, exc)
             return
-        with contextlib.suppress(asyncio.QueueFull):
-            queue.put_nowait(status)
+        for queue in queues:
+            with contextlib.suppress(asyncio.QueueFull):
+                queue.put_nowait(status)
 
     # ------------------------------------------------------------------
     # Control commands — fire-and-forget UDP to device:4003
@@ -323,31 +336,40 @@ class LanClient:
     # Status querying
     # ------------------------------------------------------------------
 
-    async def query_status(
-        self, lan_dev: LanDevice, timeout: float = _STATUS_TIMEOUT
-    ) -> LanDeviceStatus | None:
-        """Send devStatus, retry at 350ms intervals until response or timeout.
+    def _remove_waiter(self, ip: str, queue: asyncio.Queue[LanDeviceStatus]) -> None:
+        queues = self._status_waiters.get(ip, [])
+        if queue in queues:
+            queues.remove(queue)
+        if not queues:
+            self._status_waiters.pop(ip, None)
 
-        Returns the status or None if timed out.
+    async def query_status(
+        self,
+        lan_dev: LanDevice,
+        timeout: float = _STATUS_TIMEOUT,
+        retry_interval: float = _STATUS_RETRY_INTERVAL,
+    ) -> LanDeviceStatus | None:
+        """Send devStatus, resending every *retry_interval* until a response or *timeout*.
+
+        Returns the status or None if timed out. A *retry_interval* of at least
+        *timeout* sends exactly one request.
         """
         ip = lan_dev.ip
         queue: asyncio.Queue[LanDeviceStatus] = asyncio.Queue(maxsize=8)
-        self._status_waiters[ip] = queue
+        self._status_waiters.setdefault(ip, []).append(queue)
 
         try:
             deadline = asyncio.get_event_loop().time() + timeout
             while asyncio.get_event_loop().time() < deadline:
                 self._send_to_device(ip, build_status_request())
                 try:
-                    status = await asyncio.wait_for(
-                        queue.get(), timeout=_STATUS_RETRY_INTERVAL
-                    )
+                    status = await asyncio.wait_for(queue.get(), timeout=retry_interval)
                     return status
                 except TimeoutError:
                     continue
             return None
         finally:
-            self._status_waiters.pop(ip, None)
+            self._remove_waiter(ip, queue)
 
     async def poll_until_match(
         self,
@@ -361,7 +383,7 @@ class LanClient:
         """
         ip = lan_dev.ip
         queue: asyncio.Queue[LanDeviceStatus] = asyncio.Queue(maxsize=32)
-        self._status_waiters[ip] = queue
+        self._status_waiters.setdefault(ip, []).append(queue)
 
         last_status: LanDeviceStatus | None = None
         try:
@@ -377,7 +399,7 @@ class LanClient:
                     continue
             return last_status
         finally:
-            self._status_waiters.pop(ip, None)
+            self._remove_waiter(ip, queue)
 
     # ------------------------------------------------------------------
     # Accessors

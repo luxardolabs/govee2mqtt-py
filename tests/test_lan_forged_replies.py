@@ -290,8 +290,9 @@ async def test_real_listener_survives_malformed_datagrams() -> None:
     seen: list[str] = []
     lan = LanClient()
 
-    async def cb(dev: LanDevice) -> None:
+    async def cb(dev: LanDevice) -> bool:
         seen.append(dev.device)
+        return True
 
     lan._on_device_discovered = cb
     transport, _ = await loop.create_datagram_endpoint(
@@ -365,16 +366,6 @@ async def test_silent_lan_devices_do_not_stall_the_poll_cycle() -> None:
     elapsed = loop.time() - started
     batches = -(-(MAX_LAN_ONLY_DEVICES + 1) // state_manager_mod.POLL_CONCURRENCY)
     assert elapsed < wait * (batches + 1), elapsed
-
-
-async def test_known_device_answering_from_a_new_address_is_followed() -> None:
-    sm, lan, router, mqtt, _ = await _bridge()
-    _fast_status(lan)
-    await _deliver(lan, _scan(REAL_ID), sender=REAL_IP)
-    await _deliver(lan, _scan(REAL_ID), sender="10.0.0.10")
-    real = sm.get_device_by_id(REAL_ID)
-    assert real is not None and real.lan_device is not None
-    assert real.lan_device.ip == "10.0.0.10"
 
 
 async def test_reply_claiming_an_account_device_as_another_model_is_ignored() -> None:
