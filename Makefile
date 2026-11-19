@@ -8,14 +8,14 @@ REGISTRY ?=
 -include Makefile.local
 
 # Guard pins: COMMITTED facts (`:=`, never `?=`) — repo.guard_pins_not_overridable.
-LUXARCH_VERSION  := 0.361.0
-LUXLINT_VERSION  := 0.77.0
-LUXAUDIT_VERSION := 0.17.0
+LUXARCH_VERSION  := 0.372.0
+LUXLINT_VERSION  := 0.81.0
+LUXAUDIT_VERSION := 0.20.0
 LUXARCH  := $(REGISTRY)/luxardolabs/luxarch:$(LUXARCH_VERSION)
 LUXLINT  := $(REGISTRY)/luxardolabs/luxlint:$(LUXLINT_VERSION)
 LUXAUDIT := $(REGISTRY)/luxardolabs/luxaudit:$(LUXAUDIT_VERSION)
 
-# luxarch:guard-run asset v10 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-run`.
+# luxarch:guard-run asset v11 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-run`.
 # ── GUARD_RUN: how every guard sees this checkout ───────────────────────────────────────────────────
 # Emitted by `luxarch --emit guard-run`; paste it above the targets that run the guards (`status:`, and
 # `arch:` / `lint:` / `audit:` where they run a guard image).
@@ -50,7 +50,7 @@ override GUARD_MAIN := $(if $(filter command,$(origin GUARD_MAIN)),$(GUARD_MAIN)
 # sub-make at its own MAKELEVEL) were refused at the first sub-make, so a correctly wired repo read
 # red. The block's own variables are set with `override` and never
 # exported, so neither `make -e` nor a parent's bare `export` can hand a sub-make other values.
-# Stated limits, each refused rather than misread: a `-f` path holding two spaces in a row or a tab
+# Refused rather than misread: a `-f` path holding two spaces in a row or a tab
 # (MAKEFILE_LIST collapses them: run `make -C`), and a checkout path holding `:` (docker reads it
 # as a mount option). Not refused: under `make -n`, a guard line that make runs anyway (a `+` line,
 # or one naming `$(MAKE)`) in a sub-make that inherited a command-line CURDIR.
@@ -114,13 +114,13 @@ override GUARD_RUN = guard_slot_run() ( $(guard_slot_body) $(guard_capped) ); gu
 #     file, and each slot file 644 so every user can open it read-only, which is all a lock needs: two
 #     users on one machine share one cap. A slot directory or file that is a symlink, not a plain
 #     file, or unreadable is refused, naming it.
-# Stated limits: the cap counts slots 1..HEAVY_SLOTS of each caller, so a caller with a larger setting
+# The cap counts slots 1..HEAVY_SLOTS of each caller, so a caller with a larger setting
 # (or a second makefile given with `-f` that sets one) uses more slots than one with a smaller; a
 # process a job starts that outlives it (a backgrounded daemon) keeps the descriptor, and so the slot,
 # until it exits; where there is no /proc (macOS) a job started through a process that closed its
 # descriptors is not seen as nested and waits for a slot of its own; and an ancestor shell that opens
-# a held slot file on descriptor 9 by hand makes its children read as nested in that slot. Found by
-# attack round 3 and not closed: a `--rule` substring that matches many rules (`--rule .`) is taken as
+# a held slot file on descriptor 9 by hand makes its children read as nested in that slot.
+# Also as built: a `--rule` substring that matches many rules (`--rule .`) is taken as
 # targeted; a job nested through an ancestor runs unlocked from the moment it finds the ancestor's
 # lock until its own background request reaches the kernel, so an ancestor that exits in that window
 # (milliseconds; not hit unloaded in 50 tries) lets a new job share its slot; a slot file removed
@@ -188,7 +188,7 @@ override guard_slot_body = gs_d=$$1 gs_n=$$2 gs_job=$$3; shift 3; \
     [ "$$gs_r" = 0 ] || { echo "REFUSING: could not lock the heavy-job slot $$gs_f with flock(1) or python3 (exit $$gs_r)" >&2; exit 2; }; \
     gs_who; fi;
 
-# luxarch:check-gate asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
+# luxarch:check-gate asset v6 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
 # ── The fleet gate: every leg runs, then the gate fails naming each red leg ───────────────────────
 # Emitted by `luxarch --emit check-gate`; it replaces a hand-written `check:` line. A gate written as a
 # prerequisite list (`check: … lint mypy test arch …`) stops at the FIRST failing leg: one ruff finding
@@ -221,7 +221,7 @@ override guard_slot_body = gs_d=$$1 gs_n=$$2 gs_job=$$3; shift 3; \
 # GNUMAKEFLAGS given as a command-line variable is refused, and MAKE and SHELL are checked as the
 # recipe runs: make's own MAKE, and a POSIX shell.
 # Under `make -n` the legs dry-run (each sub-make prints its commands) and the gate exits 1 with no
-# verdict: nothing ran, so nothing passed. Stated limits: a second makefile given with `-f` is part
+# verdict: nothing ran, so nothing passed. A second makefile given with `-f` is part
 # of the makefile as far as make can tell, and a variable a leg runs that the makefile sets with `?=`
 # or never sets (an image, a tool, its arguments) takes a value from the environment; the gate can
 # tell neither from your own. `make -o check`, or `-o` in MAKEFLAGS in the environment, marks `check`
@@ -346,7 +346,7 @@ onboard-check: ## proves the repo is onboarded: all three guards on + honest (NO
 	$(MAKE) -s gitleaks >/dev/null 2>&1 || { echo "gitleaks found secrets in FULL history — the pre-commit hook only sees staged diffs; scrub before onboarding is complete"; fail=1; }; \
 	[ $$fail -eq 0 ] && echo "onboard-check: all three guards on + honest + privacy wired + history clean ✓" || { echo "onboard-check FAILED"; exit 1; }
 
-# luxarch:gitleaks asset v25 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit gitleaks`.
+# luxarch:gitleaks asset v26 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit gitleaks`.
 # ── The privacy gate: EVERY surface a commit publishes ──────────────────────────────────────────
 # Emitted by `luxarch --emit gitleaks`. Drop in verbatim.
 #
@@ -1073,8 +1073,8 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	@# SHELL or .SHELLFLAGS from outside, a CURDIR on the command line, and at the top level a LUXLINT or
 	@# LUXLINT_IMAGE from outside (`GITLEAKS_IMAGE` cannot be set at all) are refused before any pass runs,
 	@# on the first line, a `+` line: make runs it under -t too, and under .ONESHELL the first line's
-	@# prefix is the recipe's. Stated limits: under `make check`, a variable that reached the environment
-	@# of a leg is the gate's stated limit, since a bare `export` in the makefile looks the same, and a
+	@# prefix is the recipe's. Under `make check`, a variable that reached the environment of a leg
+	@# is not told apart from the makefile's own, since a bare `export` in it looks the same, and a
 	@# MAKELEVEL from outside looks like a leg. `-o` and `-n` from outside never reach a recipe (the
 	@# emitted git hooks clear make's flags), and an untracked Makefile.local can say `.IGNORE`.
 	@# A shallow clone and a graft file each make git (and so every pass) read part of the history,
@@ -1203,7 +1203,7 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	@# refused. With no Dockerfile and no declared build, the untracked files git would add and the
 	@# files changed against HEAD (staged included) are read instead: one commit puts them in history.
 	@# What is sent is copied out and scanned by path, NULs stripped as the binary pass does. git reads
-	@# this checkout as the work tree, whatever `core.worktree` the repository sets. Stated limits: a
+	@# this checkout as the work tree, whatever `core.worktree` the repository sets. A
 	@# build no makefile recipe runs (a compose `build.context: .` for a nested Dockerfile, a script a
 	@# recipe calls, a sub-make's own arguments) is judged at its Dockerfile's directory, a gitignored
 	@# Dockerfile is not found, a `$(LUXLINT)` image with no make reads every undeclared
@@ -1391,6 +1391,9 @@ BUILD_ARGS = --build-arg BUILD_VERSION=$(VERSION) --build-arg BUILD_COMMIT=$(COM
 # A collector serves no probe-able HTTP health endpoint for the dev deploy: the smoke probes the
 # deployed container itself (this build's revision label + its own HEALTHCHECK reaching healthy).
 SMOKE_CONTAINERS := govee2mqtt-py
+# The dev stack runs on the fleet's dev host (an ssh alias each coding machine resolves); the
+# collector stays on that host's network to reach the Govee devices on the LAN.
+DEV_HOST := devhost
 
 # luxarch:build-core asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit build-core`.
 # ── Build core: the image names, where each is built from, and the quoting every block splices with ──
@@ -1481,7 +1484,7 @@ override sq = $(if $(findstring $(IB_NL),$(1)),$(error REFUSING: a value a block
 override sqw = $(foreach w,$(1),$(call sq,$(w)))
 # luxarch:build-core end - DO NOT edit this marker line: the image block's runtime guard reads its range.
 
-# luxarch:image-block asset v26 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit image-block`.
+# luxarch:image-block asset v29 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit image-block`.
 # ── Images: ONE naming scheme, and the NAME declares what the image IS ──────────────────────────
 # Emitted by `luxarch --emit image-block`. Two axes, both readable from the name alone:
 #
@@ -1569,7 +1572,7 @@ override CANDIDATE     := $(IMAGE):candidate-$(COMMIT)
 # v17: the make INVOCATION is judged too. Every name the block sets is `override`, so a command-line
 # value of one (silently ignored) refuses, as do `make -e`, `--eval`, MAKEFILES and MAKEFILE_LIST from
 # outside; and the makefile make read FIRST must be this directory's default one (no `-f <wrapper>`).
-# A stated limit: a makefile reading a file through HOME or PATH reads it in the clean evaluation too.
+# A makefile reading a file through HOME or PATH reads it in the clean evaluation too.
 override define require_make_inputs
 $(strip $(foreach w,$(MAKEOVERRIDES),$(if $(filter override,$(origin $(firstword $(subst :, ,$(subst =, ,$(w)))))),echo "REFUSING: $(firstword $(subst :, ,$(subst =, ,$(w)))) is set from the command line but the makefile defines it itself (an override): the image block refuses a value it would ignore"; exit 1; )))$(if $(filter-out --%,$(firstword $(MAKEFLAGS))),$(if $(findstring e,$(firstword $(MAKEFLAGS))),echo "REFUSING: make -e lets the environment override the makefile's own values: run make without -e"; exit 1; ))$(if $(filter --eval=%,$(MAKEFLAGS)),echo "REFUSING: make was run with --eval: it adds makefile text nobody committed. Run it without"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )\
 [ -z $(call sq,$(strip $(MAKEFILES))) ] || { \
@@ -2225,8 +2228,8 @@ override PUBLIC_LATEST_IMAGE := $(PUBLIC_REGISTRY)/$(if $(IMAGE_PRIMARY),$($(IMA
 # image whose public `:$(VERSION)` exists must hold the digest just rescanned and only its `:latest`
 # moves; an image whose public `:$(VERSION)` is absent is copied whole. Without it a public
 # `:$(VERSION)` refuses, as always. It is one run's choice on this make's own command line: another
-# origin, a parent make (MAKELEVEL) or an exported MAKEFLAGS naming it refuses. A stated limit: that
-# check reads make's starting environment in /proc, so a resume runs on Linux only.
+# origin, a parent make (MAKELEVEL) or an exported MAKEFLAGS naming it refuses. That check
+# reads make's starting environment in /proc, so a resume runs on Linux only.
 override IB_PUBLIC_RESUME = $(and $(filter command line,$(origin PUBLIC_RESUME)),$(filter 1,$(PUBLIC_RESUME)))
 override define public_resume_gate
 $(if $(filter-out undefined,$(origin PUBLIC_RESUME)),$(if $(filter-out command line,$(origin PUBLIC_RESUME)),echo "REFUSING: PUBLIC_RESUME is set in "$(call sq,$(origin PUBLIC_RESUME))": resuming a public copy is a choice for one run on the command line (make release-public PUBLIC_RESUME=1)"; exit 1; ,$(if $(IB_PUBLIC_RESUME),,echo "REFUSING: PUBLIC_RESUME="$(call sq,$(PUBLIC_RESUME))" is not 1"; exit 1; )))$(if $(IB_PUBLIC_RESUME),[ $(call sq,$(MAKELEVEL)) = 0 ] || { \
@@ -2384,7 +2387,7 @@ endif
 # the commit), refuses a mirror tag already published (immutable: bump MIRROR_VERSION), builds from
 # the commit with `--build-arg MIRROR_VERSION=<it>` (so the Dockerfile's `ARG MIRROR_VERSION` and the
 # tag are one value), scans it, and only then pushes `$(REGISTRY)/<name>:<MIRROR_VERSION>`. A stack or
-# a target pins MIRROR_IMAGE. `release` and `publish-sha` never touch it. A stated limit: it is built
+# a target pins MIRROR_IMAGE. `release` and `publish-sha` never touch it. It is built
 # for this host's architecture (PLATFORMS is the app's).
 MIRROR_VERSION       ?=
 MIRROR_IMAGE_NAME    ?=
@@ -2518,6 +2521,18 @@ DEV_SERVER_SIDE ?=
 DEV_FIELD_MANAGER ?=
 DEV_KUSTOMIZE ?= kubectl kustomize
 DEV_KUBECTL ?= kubectl
+
+# The compose dev stack's Docker host: exactly one `DEV_HOST := <host>` line in the committed
+# Makefile, an ssh alias every coding machine resolves (`DEV_HOST := devhost`), or `local`. `dev-pin`
+# and `smoke` reach it as `DOCKER_HOST=ssh://<DEV_HOST>` (`private`: dev-pin's prerequisites and
+# `publish-sha` stay on this machine). Before anything is written, dev-pin refuses unless its value
+# is that committed line (HEAD) exactly, and the dev host reads this checkout at the same path (a
+# probe file and the env file, compared by checksum over ssh). The stack publishes no host port
+# (`repo.dev_host_declared`). A DEV_HOST from the shell is ignored; `local` is this shell's docker.
+DEV_HOST ?=
+override IB_DEV_HOST = $(if $(filter file override,$(origin DEV_HOST)),$(strip $(DEV_HOST)))
+override IB_AMBIENT_DOCKER_HOST := $(DOCKER_HOST)
+dev-pin smoke: private export DOCKER_HOST = $(if $(filter-out local,$(IB_DEV_HOST)),ssh://$(IB_DEV_HOST),$(IB_AMBIENT_DOCKER_HOST))
 
 # v15: a file with more than one `TAG=` line refuses. v14 rewrote the first, and compose reads the
 # LAST, so the stack stayed on the old version under a pin that reported success.
@@ -2664,7 +2679,7 @@ endef
 # with the variables that point it at a repository (GIT_DIR, GIT_WORK_TREE, …) unset, so one set
 # elsewhere cannot make a worktree read as the main checkout, and so is each superproject this
 # checkout is a submodule of: a submodule checked out inside a linked worktree is in that worktree.
-# A stated limit: a makefile is trusted code, and a recipe of its own that runs
+# A makefile is trusted code: a recipe of its own that runs
 # `$(MAKE) dev-pin DEV_DEPLOY_FROM_WORKTREE=1` passes the value as a command line.
 override define require_main_checkout
 case $(call sq,$(origin DEV_DEPLOY_FROM_WORKTREE)) in \
@@ -2691,8 +2706,11 @@ endef
 # v10: a deploy ends by probing what it deployed (`luxarch --emit smoke`, pasted below this block). A
 # deploy that restarted the stack is not one that works: the suite runs in-process and cannot see the
 # proxy, the server, the production image or a standalone entry point.
+# Before it builds or pushes anything, dev-deploy makes dev-pin's dev-host checks in its own recipe, in a
+# subshell: what they export never reaches the build, even under .ONESHELL.
 dev-deploy: ## Build+push THIS commit (:sha-…, never the version), pin $(DEV_ENV_FILE) to it, restart the dev stack, smoke it
 	@$(if $(filter none,$(DEV_DEPLOY)),:,$(require_main_checkout))
+	@$(if $(filter compose,$(DEV_DEPLOY)),( set -e; set -f; $(if $(filter-out local,$(IB_DEV_HOST)),DOCKER_HOST=ssh://$(call sq,$(IB_DEV_HOST)); export DOCKER_HOST; )ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; [ -n "$$ib_dm" ] || { echo "REFUSING: this directory has no default makefile"; exit 1; }; $(require_dev_env_file); $(require_dev_host); $(dev_host_same_files) ) || exit 1,:)
 	@$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(filter none,$(DEV_DEPLOY)),echo "REFUSING: "$(call sq,$(IB_NO_STACK)); exit 1,$(MAKE) --no-print-directory publish-sha)
 	@$(if $(filter none,$(DEV_DEPLOY)),:,$(MAKE) --no-print-directory dev-pin TAG=sha-$(call sq,$(COMMIT)))
 	@$(if $(filter none,$(DEV_DEPLOY)),:,$(MAKE) --no-print-directory smoke)
@@ -2783,6 +2801,40 @@ endef
 override define require_dev_env_file
 case $(call sq,$(DEV_ENV_FILE)) in ''|-*|*[!A-Za-z0-9._/-]*) \
   echo "REFUSING: DEV_ENV_FILE must be one plain path (letters, digits, . _ / -), not "$(call sq,$(DEV_ENV_FILE)); exit 1 ;; esac
+endef
+
+# DEV_HOST is empty, `local`, or one ssh destination `[user@]host` of plain characters: it becomes
+# `ssh://<it>`, so a space, an option or a path in it would point docker somewhere else.
+override define require_dev_host
+[ $(call sq,$(origin DEV_HOST)) != 'command line' ] || { echo "REFUSING: DEV_HOST is set on the command line: where the dev stack runs is the committed Makefile's DEV_HOST := line, never one run's choice"; exit 1; }; \
+case $(call sq,$(IB_DEV_HOST)) in ''|local) ;; \
+  -*|*@*@*|@*|*@|*[!A-Za-z0-9._@-]*) echo "REFUSING: DEV_HOST must be local or one ssh destination [user@]host (letters, digits, . _ -), not "$(call sq,$(DEV_HOST)); exit 1 ;; \
+  *) [ $(call sq,$(DEV_DEPLOY)) = compose ] || { echo "REFUSING: DEV_HOST is the compose dev lane's Docker host; DEV_DEPLOY is "$(call sq,$(DEV_DEPLOY))" (kustomize reaches its cluster through DEV_KUBECTL)"; exit 1; } ;; esac
+endef
+
+# The committed-line check, then (a host) the same-checkout check: see DEV_HOST above.
+override define dev_host_same_files
+dh_all=$$(git show "HEAD:./$$ib_dm" 2>/dev/null | grep -E '^[[:space:]]*(export[[:space:]]+|override[[:space:]]+)*DEV_HOST[[:space:]]*(::?=|:::=|\?=|\+=|!=|=)' | grep -vxE 'DEV_HOST[[:space:]]*\?=[[:space:]]*') || dh_all=; \
+dh_c=$$(printf '%s\n' "$$dh_all" | grep -E '^DEV_HOST[[:space:]]*:=') || dh_c=; \
+[ "$$(printf '%s\n' "$$dh_all" | grep -c 'DEV_HOST' || true)" = "$$(printf '%s\n' "$$dh_c" | grep -c 'DEV_HOST' || true)" ] || { echo "REFUSING: the committed $$ib_dm (HEAD) sets DEV_HOST with another form than DEV_HOST := <host> at the start of a line ($$(printf '%s\n' "$$dh_all" | grep -vE '^DEV_HOST[[:space:]]*:=' | head -n 1)). Write it as exactly one line: DEV_HOST := devhost"; exit 1; }; \
+[ "$$(printf '%s' "$$dh_c" | grep -c '^DEV_HOST' || true)" -le 1 ] || { echo "REFUSING: the committed $$ib_dm (HEAD) has more than one DEV_HOST := line, so where the dev stack runs depends on which one this machine evaluates. Keep one"; exit 1; }; \
+dh_v=$$(printf '%s\n' "$$dh_c" | sed -n 's/^DEV_HOST[[:space:]]*:=[[:space:]]*//p' | sed 's/[[:space:]]*$$//'); \
+case "$$dh_v" in *[!A-Za-z0-9._@-]*) echo "REFUSING: the committed $$ib_dm (HEAD) sets DEV_HOST to something other than a literal ($$dh_v). Write the host itself, with nothing after it: DEV_HOST := devhost"; exit 1 ;; esac; \
+[ "$$dh_v" = $(call sq,$(IB_DEV_HOST)) ] || { echo "REFUSING: DEV_HOST is "$(call sq,$(IB_DEV_HOST))" in this run, but the committed $$ib_dm (HEAD) says DEV_HOST := $${dh_v:-<nothing>}. Where the dev stack runs is that committed line, exactly: a Makefile.local, a conditional or computed definition, or an uncommitted edit moved it. Remove that, or commit the change"; exit 1; }; \
+if [ -n $(call sq,$(IB_DEV_HOST)) ] && [ $(call sq,$(IB_DEV_HOST)) != local ]; then \
+  [ "$${DOCKER_HOST:-}" = ssh://$(call sq,$(IB_DEV_HOST)) ] || { echo "REFUSING: DEV_HOST is "$(call sq,$(IB_DEV_HOST))" but this recipe's docker is $${DOCKER_HOST:-unset, this machine}: the stack would start somewhere else"; exit 1; }; \
+  cd -P . || exit 1; dh_d=$$(pwd -P); umask 077; \
+  case "$$dh_d" in *[!A-Za-z0-9._/-]*) echo "REFUSING: this checkout's path $$dh_d holds a character other than letters, digits, . _ / -, so the dev host cannot be asked for the same path"; exit 1 ;; esac; \
+  [ -s $(call sq,$(DEV_ENV_FILE)) ] || { echo "$$dh_d/"$(call sq,$(DEV_ENV_FILE))" is missing or empty — copy .env.example and fill it in first"; exit 1; }; \
+  dh_n=$$(mktemp "$$dh_d/.luxarch-dev-host.XXXXXX") || { echo "REFUSING: could not write a probe file in $$dh_d to show the dev host reads this same directory"; exit 1; }; \
+  trap 'trap "" HUP INT TERM; rm -f "$$dh_n"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+  od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$$dh_n"; \
+  dh_want=$$(cat -- "$$dh_n" "$$dh_d/"$(call sq,$(DEV_ENV_FILE)) | cksum); \
+  dh_got=$$(ssh -o BatchMode=yes -o ConnectTimeout=10 $(call sq,$(IB_DEV_HOST)) cat -- "$$dh_n" "$$dh_d/"$(call sq,$(DEV_ENV_FILE)) 2>/dev/null </dev/null | cksum); \
+  rm -f "$$dh_n"; trap - EXIT; dh_ok=; [ "$$dh_got" != "$$dh_want" ] || dh_ok=1; \
+  [ -n "$$dh_ok" ] || { \
+    echo "REFUSING: the dev host "$(call sq,$(IB_DEV_HOST))" does not read this checkout at $$dh_d (unreachable over ssh, not mounted there at this path, or a copy rather than the same directory: a file just written here is not there, or "$(call sq,$(DEV_ENV_FILE))" differs). Its docker would start the stack with bind mounts taken from its own filesystem, and a missing one as an empty directory: mount the checkout on the dev host at this same path"; exit 1; }; \
+fi
 endef
 
 # v17: `--wait` waits for the LONG-RUNNING services only, and a ONE-SHOT service is judged by exiting
@@ -2913,9 +2965,9 @@ dev-pin: ## Point the dev stack (compose, or the kustomize dev overlay) at an AL
 	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
 	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
 	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
-	$(require_main_checkout); $(require_registry); $(require_images)$(require_dev_deploy); $(require_dev_env_file); $(require_pin_tag); \
+	$(require_main_checkout); $(require_registry); $(require_images)$(require_dev_deploy); $(require_dev_env_file); $(require_dev_host); $(require_pin_tag); \
 	$(call image_block_each,dev_pin_check,;); \
-	$(if $(filter none,$(DEV_DEPLOY)),:,$(if $(filter kustomize,$(DEV_DEPLOY)),$(dev_kustomize),$(call pin_env_tag,$(DEV_ENV_FILE),$(TAG),$(foreach p,$(DEV_PROFILES),--profile $(p)),$(call image_block_each,img_base,)); $(dev_up)))$(ib_unchanged)
+	$(if $(filter none,$(DEV_DEPLOY)),:,$(if $(filter kustomize,$(DEV_DEPLOY)),$(dev_kustomize),$(dev_host_same_files); $(call pin_env_tag,$(DEV_ENV_FILE),$(TAG),$(foreach p,$(DEV_PROFILES),--profile $(p)),$(call image_block_each,img_base,)); $(dev_up)))$(ib_unchanged)
 
 # ── Verify: build from source, locally, every run ───────────────────────────────────────────────
 # The test image must carry the SAME app layers production ships, plus the dev group. Two Dockerfile
@@ -3080,7 +3132,7 @@ gh-release: ## Publish the GitHub Release for v$(VERSION) from its release notes
 	$(if $(strip $(PUBLIC_REGISTRY)),$(call image_block_each,gh_release_public_check,;); )$(gh_release_publish)$(ib_unchanged)
 # luxarch:gh-release end - DO NOT edit this marker line: the image block's runtime guard reads its range.
 
-# luxarch:smoke asset v12 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit smoke`.
+# luxarch:smoke asset v14 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit smoke`.
 # ── Smoke: probe the DEPLOYED stack from outside, after every dev deploy ──────────────────────────
 # Emitted by `luxarch --emit smoke`; paste below the image block. `make test` runs the app in-process
 # against its test stack, so it cannot see the proxy, the server, the production image or an entry
@@ -3091,7 +3143,7 @@ gh-release: ## Publish the GitHub Release for v$(VERSION) from its release notes
 # (`repo.stack_smoke_wired`); a FAIL fails the deploy, and a probe that cannot run says NOT RUN and
 # why, never a silent pass.
 #
-# Settings are `?=` defaults: override them above this block (or in Makefile.local for a host name).
+# Settings are `?=` defaults: override them above this block, committed (SMOKE_URL is the dev name).
 
 # Setting: where the dev stack is reachable from the build host (e.g. https://dev.example.com) ---
 SMOKE_URL ?=
@@ -3134,6 +3186,9 @@ SMOKE_RUN_OPTS ?=
 # Setting: extra curl options (e.g. --cacert <file> for a private CA) -------------------------
 SMOKE_CURL_OPTS ?=
 
+# v14: with the browser-smoke block pasted below this one (luxarch --emit browser-smoke), `make smoke`
+# runs `smoke-browser` last, once every probe above has passed, so a page that breaks in a browser
+# fails the deploy. Without that block (opt-in) the line does nothing.
 # v11: the key reaches curl on its standard input, never its command line, where any user on the
 # host could read it for as long as curl runs (a stream holds it open). The signed-in probe wants
 # SMOKE_AUTH_TYPE as its media type (any case) and a whole body, or be an event stream still open
@@ -3167,7 +3222,7 @@ SMOKE_CURL_OPTS ?=
 # said the same thing; the probe can only pass on an answer from the app itself.
 smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host refused, auth, containers healthy, standalone entry points
 	@set -u; fail=0; \
-	[ -n "$(strip $(SMOKE_URL)$(SMOKE_CONTAINERS))" ] || { echo "REFUSING: set SMOKE_URL to the dev stack's address (Makefile.local), or SMOKE_CONTAINERS to its containers when it serves no HTTP"; exit 2; }; \
+	[ -n "$(strip $(SMOKE_URL)$(SMOKE_CONTAINERS))" ] || { echo "REFUSING: commit SMOKE_URL := https://<the dev stack's dev name> in the Makefile, or SMOKE_CONTAINERS := <its containers> when it serves no HTTP"; exit 2; }; \
 	probe() { curl -sS --max-time 15 $(SMOKE_CURL_OPTS) -o "$$B" -w '%{http_code} %{content_type}' "$$@" 2>/dev/null || echo "000 -"; }; \
 	B=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$B"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
 	sha=$$(git rev-parse --short=7 HEAD) || sha=; \
@@ -3273,6 +3328,7 @@ smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host 
 	fi; \
 	[ "$$n" -ne 0 ] || echo "NOT RUN  entry points: no module under $(SMOKE_SCRIPTS_DIR) and no SMOKE_ENTRY_MODULES"; \
 	exit $$fail
+	@$(if $(value smoke_browser_block),$(MAKE) --no-print-directory smoke-browser,:)
 
 # luxarch:buildx-setup asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit buildx-setup`.
 BUILDX_BUILDER ?= luxardo-builder
@@ -3302,7 +3358,7 @@ buildx-setup:
 	fi
 
 
-# luxarch:test-block asset v14 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
+# luxarch:test-block asset v15 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
 # ── Test: THE suite, in the test image, against an isolated stack of real services ───────────────
 # Emitted by `luxarch --emit test-block`; paste below the build core (`luxarch --emit build-core`, v4:
 # it builds with the core's `img_*` helpers and TEST_IMAGE, and the repo's BUILD_ARGS, and quotes every
@@ -3433,7 +3489,7 @@ buildx-setup:
 #   - A HEAVY-JOB SLOT (v12): `make test` holds one of the machine's HEAVY_SLOTS (the guard-run
 #     block's `guard_slot`, v4) for the whole run, and waits, saying so, while they are all taken. A
 #     narrowed `make test-fast PYTEST_ARGS=<…>` takes none; inside `make check`, which holds one, the
-#     suite runs in the gate's slot. Stated limit: any PYTEST_ARGS that is not blank counts as
+#     suite runs in the gate's slot. Any PYTEST_ARGS that is not blank counts as
 #     narrowing (`PYTEST_ARGS=tests/` too); a blank one takes a slot.
 #   - THE [shared] OVERLAY (v7). A repo declaring `[shared]` keeps 0-byte placeholders in each app
 #     that the real shared code is mounted over; the suite runs from the read-only `/repo` mount, so

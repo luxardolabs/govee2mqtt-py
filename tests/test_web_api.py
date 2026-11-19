@@ -22,7 +22,6 @@ from app.platform_api.models import (
     HttpDeviceInfo,
 )
 from app.web.server import (
-    STATE_MANAGER_KEY,
     _build_app,
     _host_allowed,
     default_allowed_hosts,
@@ -174,10 +173,8 @@ class TestDeviceSorting:
 # ------------------------------------------------------------------
 
 
-def _make_test_app(
-    assets_path: Path, allowed_hosts: frozenset[str] = frozenset()
-) -> web.Application:
-    """Build a test aiohttp app with mock state manager and router."""
+def _make_state_manager() -> MagicMock:
+    """A mock StateManager holding two lamps; tests assert on it directly."""
     sm = MagicMock()
     sm.all_devices.return_value = [
         _make_device(name="Lamp A", device_id="DD:00:00:00:00:00:00:01"),
@@ -186,7 +183,17 @@ def _make_test_app(
     sm.resolve_device.return_value = _make_device()
     sm.device_power_on = AsyncMock()
     sm.poll_device = AsyncMock()
+    return sm
 
+
+def _make_test_app(
+    assets_path: Path,
+    allowed_hosts: frozenset[str] = frozenset(),
+    sm: MagicMock | None = None,
+) -> web.Application:
+    """Build a test aiohttp app with a mock state manager and router."""
+    if sm is None:
+        sm = _make_state_manager()
     router = MagicMock()
     router.notify_device_state = AsyncMock()
 
@@ -195,8 +202,13 @@ def _make_test_app(
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> web.Application:
-    return _make_test_app(tmp_path)
+def sm() -> MagicMock:
+    return _make_state_manager()
+
+
+@pytest.fixture
+def app(tmp_path: Path, sm: MagicMock) -> web.Application:
+    return _make_test_app(tmp_path, sm=sm)
 
 
 class TestWebRoutes:
@@ -221,26 +233,24 @@ class TestWebRoutes:
         assert data[1]["name"] == "Lamp B"
 
     async def test_power_on(
-        self, aiohttp_client: AiohttpClient, app: web.Application
+        self, aiohttp_client: AiohttpClient, app: web.Application, sm: MagicMock
     ) -> None:
         client = await aiohttp_client(app)
         resp = await client.post(
             "/api/device/AA:BB:CC:DD:EE:FF:00:11/power/on", json={}
         )
         assert resp.status == 200
-        sm = app[STATE_MANAGER_KEY]
         sm.device_power_on.assert_called_once()
         assert sm.device_power_on.call_args[0][1] is True
 
     async def test_power_off(
-        self, aiohttp_client: AiohttpClient, app: web.Application
+        self, aiohttp_client: AiohttpClient, app: web.Application, sm: MagicMock
     ) -> None:
         client = await aiohttp_client(app)
         resp = await client.post(
             "/api/device/AA:BB:CC:DD:EE:FF:00:11/power/off", json={}
         )
         assert resp.status == 200
-        sm = app[STATE_MANAGER_KEY]
         sm.device_power_on.assert_called_once()
         assert sm.device_power_on.call_args[0][1] is False
 
@@ -256,8 +266,9 @@ class TestWebRoutes:
     async def test_device_not_found(
         self, aiohttp_client: AiohttpClient, tmp_path: Path
     ) -> None:
-        app = _make_test_app(tmp_path)
-        app[STATE_MANAGER_KEY].resolve_device.return_value = None
+        sm = _make_state_manager()
+        sm.resolve_device.return_value = None
+        app = _make_test_app(tmp_path, sm=sm)
         client = await aiohttp_client(app)
         resp = await client.post("/api/device/NONEXISTENT/power/on", json={})
         assert resp.status == 404
@@ -269,42 +280,42 @@ class TestWebSecurity:
     POWER_ON = "/api/device/AA:BB:CC:DD:EE:FF:00:11/power/on"
 
     async def test_get_no_longer_changes_state(
-        self, aiohttp_client: AiohttpClient, app: web.Application
+        self, aiohttp_client: AiohttpClient, app: web.Application, sm: MagicMock
     ) -> None:
         client = await aiohttp_client(app)
         # what an <img src=...> on any page would send
         resp = await client.get(self.POWER_ON)
         # no GET route remains: the static catch-all answers 404 (405 if it were not mounted)
         assert resp.status in {404, 405}
-        app[STATE_MANAGER_KEY].device_power_on.assert_not_called()
+        sm.device_power_on.assert_not_called()
 
     async def test_form_post_is_refused(
-        self, aiohttp_client: AiohttpClient, app: web.Application
+        self, aiohttp_client: AiohttpClient, app: web.Application, sm: MagicMock
     ) -> None:
         client = await aiohttp_client(app)
         # a cross-site <form method=post> sends a simple content type, no preflight
         resp = await client.post(self.POWER_ON, data={"x": "1"})
         assert resp.status == 415
-        app[STATE_MANAGER_KEY].device_power_on.assert_not_called()
+        sm.device_power_on.assert_not_called()
 
     async def test_foreign_origin_is_refused(
-        self, aiohttp_client: AiohttpClient, app: web.Application
+        self, aiohttp_client: AiohttpClient, app: web.Application, sm: MagicMock
     ) -> None:
         client = await aiohttp_client(app)
         resp = await client.post(
             self.POWER_ON, json={}, headers={"Origin": "https://evil.example"}
         )
         assert resp.status == 403
-        app[STATE_MANAGER_KEY].device_power_on.assert_not_called()
+        sm.device_power_on.assert_not_called()
 
     async def test_same_origin_post_is_allowed(
-        self, aiohttp_client: AiohttpClient, app: web.Application
+        self, aiohttp_client: AiohttpClient, app: web.Application, sm: MagicMock
     ) -> None:
         client = await aiohttp_client(app)
         origin = f"http://{client.host}:{client.port}"
         resp = await client.post(self.POWER_ON, json={}, headers={"Origin": origin})
         assert resp.status == 200
-        app[STATE_MANAGER_KEY].device_power_on.assert_called_once()
+        sm.device_power_on.assert_called_once()
 
     @pytest.mark.parametrize(
         "path", ["/api/devices", "/api/device/AA:BB:CC:DD:EE:FF:00:11/power/on"]
@@ -333,11 +344,10 @@ class TestWebSecurity:
     SCENES = "/api/device/AA:BB:CC:DD:EE:FF:00:11/scenes"
 
     async def test_cross_site_read_cannot_spend_cloud_quota(
-        self, aiohttp_client: AiohttpClient, app: web.Application
+        self, aiohttp_client: AiohttpClient, app: web.Application, sm: MagicMock
     ) -> None:
         # an <img src=http://<ip>:8056/api/device/<id>/scenes> on any page: each hit is a
         # Govee cloud call; the browser marks it Sec-Fetch-Site: cross-site
-        sm = app[STATE_MANAGER_KEY]
         sm.api_client.list_scene_names = AsyncMock(return_value=["Sunrise"])
         client = await aiohttp_client(app)
         for site in ("cross-site", "same-site"):
@@ -349,9 +359,12 @@ class TestWebSecurity:
 
     @pytest.mark.parametrize("site", ["same-origin", "none", None])
     async def test_own_page_and_scripts_still_read(
-        self, aiohttp_client: AiohttpClient, app: web.Application, site: str | None
+        self,
+        aiohttp_client: AiohttpClient,
+        app: web.Application,
+        sm: MagicMock,
+        site: str | None,
     ) -> None:
-        sm = app[STATE_MANAGER_KEY]
         sm.api_client.list_scene_names = AsyncMock(return_value=["Sunrise"])
         client = await aiohttp_client(app)
         headers = (
