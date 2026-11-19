@@ -58,13 +58,7 @@ async def mqtt_message_loop(mqtt: MqttClient, router: HassRouter) -> None:
     """Listen for MQTT messages and dispatch them."""
     async for message in mqtt.client.messages:
         topic = str(message.topic)
-        raw_payload = message.payload
-        if isinstance(raw_payload, bytes):
-            payload_str = raw_payload.decode("utf-8", errors="replace")
-        elif raw_payload is None:
-            payload_str = ""
-        else:
-            payload_str = str(raw_payload)
+        payload_str = message.payload.decode("utf-8", errors="replace")
         try:
             await router.dispatch_message(topic, payload_str)
         except Exception as exc:

@@ -166,14 +166,7 @@ class IotClient:
             return
         try:
             async for message in self._client.messages:
-                payload = message.payload
-                if isinstance(payload, bytes):
-                    payload_str = payload.decode("utf-8", errors="replace")
-                elif payload is None:
-                    continue
-                else:
-                    payload_str = str(payload)
-
+                payload_str = message.payload.decode("utf-8", errors="replace")
                 try:
                     packet = parse_iot_packet(payload_str)
                     if packet and self._on_state_update:
