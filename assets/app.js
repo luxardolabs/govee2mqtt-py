@@ -93,11 +93,31 @@ function deviceUrl(deviceId, suffix) {
   return '/api/device/' + encodeURIComponent(deviceId) + '/' + suffix;
 }
 
+// A command's values are shown at once, and kept over the 5 s refresh until the
+// bridge reports state read after the command (or OPTIMISTIC_MS pass), so the
+// row does not flick back to the value from before the command.
+const OPTIMISTIC_MS = 10000;
+const optimistic = new Map();  // device id -> { changes, at }
+
 function optimisticUpdate(deviceId, changes) {
+  const held = optimistic.get(deviceId);
+  optimistic.set(deviceId, { changes: Object.assign(held ? held.changes : {}, changes), at: Date.now() });
   const device = devices.find(d => d.id === deviceId);
   if (device && device.state) {
     Object.assign(device.state, changes);
     renderTable();
+  }
+}
+
+function applyOptimistic(device) {
+  const held = optimistic.get(device.id);
+  if (!held) return;
+  const s = device.state;
+  const updated = s ? Date.parse(text(s.updated)) : NaN;
+  if (Date.now() - held.at > OPTIMISTIC_MS || (Number.isFinite(updated) && updated > held.at)) {
+    optimistic.delete(device.id);
+  } else if (s && typeof s === 'object') {
+    Object.assign(s, held.changes);
   }
 }
 
@@ -170,6 +190,7 @@ function renderDeviceRow(device) {
   const scene = s ? text(s.scene) : '';
 
   const row = el('tr', 'device-row' + (isOn ? '' : ' off'));
+  row.dataset.deviceId = id;
 
   // Device: icon, name, model
   const nameCell = el('td', 'px-5 py-3');
@@ -208,7 +229,7 @@ function renderDeviceRow(device) {
   picker.value = hex;
   picker.title = hex;
   picker.disabled = !controllable;
-  picker.addEventListener('change', () => setColor(id, picker.value));
+  picker.addEventListener('change', () => { picker.blur(); setColor(id, picker.value); });
   swatch.appendChild(picker);
   colorCell.appendChild(swatch);
 
@@ -222,7 +243,7 @@ function renderDeviceRow(device) {
   slider.value = String(brightness);
   slider.title = brightness + '%';
   slider.disabled = !controllable;
-  slider.addEventListener('change', () => setBrightness(id, slider.value));
+  slider.addEventListener('change', () => { slider.blur(); setBrightness(id, slider.value); });
   brightWrap.append(slider, el('span', 'text-[11px] text-gray-500 w-8 text-right font-mono', brightness + '%'));
   brightCell.appendChild(brightWrap);
 
@@ -233,7 +254,7 @@ function renderDeviceRow(device) {
   current.value = '';
   select.appendChild(current);
   select.disabled = !controllable;
-  select.addEventListener('change', () => setScene(id, select.value));
+  select.addEventListener('change', () => { select.blur(); setScene(id, select.value); });
   select.addEventListener('focus', () => populateScenes(select, id));
   sceneCell.appendChild(select);
 
@@ -265,7 +286,13 @@ function renderTable() {
     tbody.replaceChildren(messageRow('No devices found'));
     return;
   }
-  tbody.replaceChildren(...devices.map(renderDeviceRow));
+  // A control in use (an open scene list, a dragged slider) keeps its row; every
+  // other row is rebuilt from the latest state.
+  const active = document.activeElement;
+  const inUse = active && active.matches && active.matches('select, input') && tbody.contains(active)
+    ? active.closest('tr') : null;
+  const keepId = inUse ? inUse.dataset.deviceId : undefined;
+  tbody.replaceChildren(...devices.map(d => (keepId !== undefined && text(d.id) === keepId ? inUse : renderDeviceRow(d))));
 }
 
 async function refreshDevices() {
@@ -280,10 +307,7 @@ async function refreshDevices() {
   devices = data.filter(d => d && typeof d === 'object');
   const lanCount = devices.filter(d => d.has_lan).length;
   document.getElementById('device-count').textContent = devices.length + ' devices · ' + lanCount + ' LAN';
-  // Re-rendering replaces every control: wait while one is in use (an open scene
-  // list, a dragged slider), and render with the next refresh instead.
-  const active = document.activeElement;
-  if (active && active.closest && active.closest('#device-table') && active.matches('select, input')) return;
+  devices.forEach(applyOptimistic);
   renderTable();
 }
 

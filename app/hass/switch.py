@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, origin_info
+from app.hass.discovery import device_info, finite_int, origin_info
 from app.hass.light import AVAILABILITY_TOPIC
 
 
@@ -48,6 +48,6 @@ def build_switch_state_payload(device: Device, instance: str) -> str:
         cap_state = device.http_device_state.capability_by_instance(instance)
         if cap_state and isinstance(cap_state.state, dict):
             val = cap_state.state.get("value")
-            if isinstance(val, (int, float)) and int(val) != 0:
+            if finite_int(val):
                 return "ON"
     return "OFF"

@@ -98,6 +98,8 @@ class LanClient:
 
         # Status response multiplexing: device_ip -> Queue of LanDeviceStatus
         # Every query waiting on an IP gets each status that IP sends.
+        # Scan replies being handled (cancelled at stop)
+        self._scan_tasks: set[asyncio.Task[None]] = set()
         # Event-loop time of the last move check, per (device id, sender address)
         self._move_checks: dict[tuple[str, str], float] = {}
         # Device ids whose address is being decided (one decision at a time)
@@ -153,6 +155,10 @@ class LanClient:
 
     async def stop(self) -> None:
         """Cancel tasks and close transports."""
+        scans = list(self._scan_tasks)
+        for task in scans:
+            task.cancel()
+        await asyncio.gather(*scans, return_exceptions=True)
         if self._discovery_task:
             self._discovery_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -252,9 +258,11 @@ class LanClient:
         sender_ip = addr[0]
 
         if cmd == "scan":
-            asyncio.get_running_loop().create_task(
+            task = asyncio.get_running_loop().create_task(
                 self._handle_scan_response(payload, sender_ip)
             )
+            self._scan_tasks.add(task)
+            task.add_done_callback(self._scan_tasks.discard)
         elif cmd == "devStatus":
             self._handle_status_response(payload, sender_ip)
 

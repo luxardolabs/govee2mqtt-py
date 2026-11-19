@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, origin_info
+from app.hass.discovery import device_info, finite_int, origin_info
 from app.hass.light import AVAILABILITY_TOPIC
 
 
@@ -73,15 +73,12 @@ def build_number_state_payload(
     if not isinstance(state_val, dict):
         return None
 
-    current_wm = state_val.get("workMode")
-    if current_wm is None:
+    current_wm = finite_int(state_val.get("workMode"))
+    if current_wm is None or current_wm != work_mode_value:
         return None
 
-    if int(current_wm) != work_mode_value:
-        return None
-
-    mode_val = state_val.get("modeValue")
+    mode_val = finite_int(state_val.get("modeValue"))
     if mode_val is not None:
-        return str(int(mode_val))
+        return str(mode_val)
 
     return None

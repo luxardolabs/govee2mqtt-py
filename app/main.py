@@ -8,6 +8,8 @@ import signal
 import sys
 from pathlib import Path
 
+from aiohttp import web
+
 from app import __version__
 from app.config import Config
 from app.core.logging_config import configure_logging
@@ -292,81 +294,117 @@ async def run() -> None:
                 info.get_color_temperature_range(),
             )
 
-    # Start LAN client (if enabled)
-    lan_client = await start_lan_client(config, state_manager)
-
-    # Start IoT client (if credentials configured)
-    # router_ref is set after router creation so IoT callbacks can notify HA
-    router_ref: list[HassRouter | None] = [None]
+    # Everything started from here on is stopped by the cleanup below, whether run()
+    # ends by the broker going away, an error, or a signal during startup.
+    lan_client: LanClient | None = None
     iot_client: IotClient | None = None
+    mqtt: MqttClient | None = None
+    router: HassRouter | None = None
+    web_runner: web.AppRunner | None = None
+    tasks: list[asyncio.Task[None]] = []
     try:
-        iot_client = await start_iot_client(config, state_manager, router_ref)
-    except Exception as exc:
-        logger.warning("IoT client startup failed: %s. Continuing with polling.", exc)
+        # Start LAN client (if enabled)
+        lan_client = await start_lan_client(config, state_manager)
 
-    # Connect MQTT
-    mqtt = MqttClient(
-        host=config.mqtt_host,
-        port=config.mqtt_port,
-        username=config.mqtt_user,
-        password=config.mqtt_password,
-    )
-    await mqtt.connect()
+        # Start IoT client (if credentials configured)
+        # router_ref is set after router creation so IoT callbacks can notify HA
+        router_ref: list[HassRouter | None] = [None]
+        try:
+            iot_client = await start_iot_client(config, state_manager, router_ref)
+        except Exception as exc:
+            logger.warning(
+                "IoT client startup failed: %s. Continuing with polling.", exc
+            )
 
-    # Subscribe to command topics
-    await mqtt.subscribe("gv2mqtt/light/+/command")
-    await mqtt.subscribe("gv2mqtt/light/+/command/+")  # segment commands
-    await mqtt.subscribe("gv2mqtt/switch/+/command/+")
-    await mqtt.subscribe("gv2mqtt/number/+/command/+/+")  # work mode numbers
-    await mqtt.subscribe("gv2mqtt/humidifier/+/set-target")
-    await mqtt.subscribe("gv2mqtt/humidifier/+/set-mode")
-    await mqtt.subscribe("gv2mqtt/+/set-temperature/+/+")  # temperature
-    await mqtt.subscribe("gv2mqtt/+/request-platform-data")
-    await mqtt.subscribe("gv2mqtt/+/set-mode-scene")
-    await mqtt.subscribe("gv2mqtt/+/set-work-mode")  # work mode select
-    await mqtt.subscribe(f"{config.hass_disco_prefix}/status")
+        # Connect MQTT
+        mqtt = MqttClient(
+            host=config.mqtt_host,
+            port=config.mqtt_port,
+            username=config.mqtt_user,
+            password=config.mqtt_password,
+        )
+        await mqtt.connect()
 
-    # Create router — also wire it into the IoT callback
-    router = HassRouter(mqtt, state_manager, config.hass_disco_prefix)
-    router_ref[0] = router
+        # Subscribe to command topics
+        for topic in (
+            "gv2mqtt/light/+/command",
+            "gv2mqtt/light/+/command/+",  # segment commands
+            "gv2mqtt/switch/+/command/+",
+            "gv2mqtt/number/+/command/+/+",  # work mode numbers
+            "gv2mqtt/humidifier/+/set-target",
+            "gv2mqtt/humidifier/+/set-mode",
+            "gv2mqtt/+/set-temperature/+/+",  # temperature
+            "gv2mqtt/+/request-platform-data",
+            "gv2mqtt/+/set-mode-scene",
+            "gv2mqtt/+/set-work-mode",  # work mode select
+            f"{config.hass_disco_prefix}/status",
+        ):
+            await mqtt.subscribe(topic)
 
-    # Start web UI — check working dir first (Docker), then relative to source
-    assets_path = await asyncio.to_thread(_resolve_assets_path)
-    web_runner = await start_web_server(
-        state_manager, router, config.http_port, assets_path, config.http_allowed_hosts
-    )
+        # Create router — also wire it into the IoT callback
+        router = HassRouter(mqtt, state_manager, config.hass_disco_prefix)
+        router_ref[0] = router
 
-    # Wait for startup to settle, then register
-    logger.info(
-        "Waiting %ds before registering with Home Assistant",
-        HASS_REGISTER_DELAY,
-    )
-    await asyncio.sleep(HASS_REGISTER_DELAY)
-    await router.register_with_hass()
+        # Start web UI — check working dir first (Docker), then relative to source
+        assets_path = await asyncio.to_thread(_resolve_assets_path)
+        web_runner = await start_web_server(
+            state_manager,
+            router,
+            config.http_port,
+            assets_path,
+            config.http_allowed_hosts,
+        )
 
-    # Start background tasks
-    poll_task = asyncio.create_task(periodic_state_poll(state_manager, router))
-    disco_task = asyncio.create_task(periodic_device_discovery(state_manager))
+        # Wait for startup to settle, then register
+        logger.info(
+            "Waiting %ds before registering with Home Assistant",
+            HASS_REGISTER_DELAY,
+        )
+        await asyncio.sleep(HASS_REGISTER_DELAY)
+        await router.register_with_hass()
 
-    # Run message loop (blocks until disconnected)
-    try:
+        # Start background tasks
+        tasks.append(asyncio.create_task(periodic_state_poll(state_manager, router)))
+        tasks.append(asyncio.create_task(periodic_device_discovery(state_manager)))
+
+        # Run message loop (blocks until disconnected)
         await mqtt_message_loop(mqtt, router)
     except Exception as exc:
-        logger.exception("MQTT message loop error: %s", exc)
+        logger.exception("Stopping after an error: %s", exc)
     finally:
-        poll_task.cancel()
-        disco_task.cancel()
+        # One shutdown: a signal from here on must not cut the cleanup short.
+        _acknowledge_further_signals()
+        for task in tasks:
+            task.cancel()
         # The web server stops first (waiting briefly for requests in flight), so
         # nothing starts a Platform read once the state manager has closed.
-        await web_runner.cleanup()
-        await router.close()
+        if web_runner is not None:
+            await web_runner.cleanup()
+        if router is not None:
+            await router.close()
         await state_manager.close()
         if iot_client:
             await iot_client.stop()
         if lan_client:
             await lan_client.stop()
         await api_client.close()
-        await mqtt.disconnect()
+        if mqtt is not None:
+            await mqtt.disconnect()
+
+
+_SHUTDOWN_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+
+def _already_stopping() -> None:
+    logger.info("Already shutting down")
+
+
+def _acknowledge_further_signals() -> None:
+    """From now on a shutdown signal is logged, never allowed to cancel the cleanup
+    under way (nor, with no handler at all, to kill the process)."""
+    loop = asyncio.get_running_loop()
+    for sig in _SHUTDOWN_SIGNALS:
+        loop.add_signal_handler(sig, _already_stopping)
 
 
 def _resolve_assets_path() -> Path:
@@ -391,17 +429,12 @@ def main() -> None:
 
     # Graceful shutdown on SIGTERM/SIGINT: cancelling run() lets its cleanup run
     # (web server, IoT and LAN clients, MQTT disconnect, pending re-registration).
-    def already_stopping() -> None:
-        logger.info("Already shutting down")
-
     def stop() -> None:
-        # One shutdown: a later signal is acknowledged, never allowed to cancel
-        # the cleanup under way (nor, with no handler, to kill the process).
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            loop.add_signal_handler(sig, already_stopping)
+        for sig in _SHUTDOWN_SIGNALS:
+            loop.add_signal_handler(sig, _already_stopping)
         main_task.cancel()
 
-    for sig in (signal.SIGTERM, signal.SIGINT):
+    for sig in _SHUTDOWN_SIGNALS:
         loop.add_signal_handler(sig, stop)
 
     try:

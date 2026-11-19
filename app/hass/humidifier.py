@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, origin_info
+from app.hass.discovery import device_info, finite_int, origin_info
 from app.hass.light import AVAILABILITY_TOPIC
 from app.hass.work_mode import ParsedWorkMode
 from app.platform_api.models import DeviceType
@@ -64,7 +64,7 @@ def build_humidifier_state_payload(device: Device) -> str:
         cap_state = device.http_device_state.capability_by_instance("powerSwitch")
         if cap_state and isinstance(cap_state.state, dict):
             val = cap_state.state.get("value")
-            if isinstance(val, (int, float)) and int(val) != 0:
+            if finite_int(val):
                 return "ON"
     return "OFF"
 
@@ -77,9 +77,9 @@ def build_humidifier_target_payload(device: Device, min_humidity: int = 0) -> st
     if device.http_device_state:
         cap_state = device.http_device_state.capability_by_instance("humidity")
         if cap_state and isinstance(cap_state.state, dict):
-            val = cap_state.state.get("value")
-            if isinstance(val, (int, float)):
-                return str(int(val))
+            val = finite_int(cap_state.state.get("value"))
+            if val is not None:
+                return str(val)
     return str(min_humidity)
 
 
@@ -107,12 +107,12 @@ def build_humidifier_mode_payload(
         if cap_state and isinstance(cap_state.state, dict):
             state_val = cap_state.state.get("value")
             if isinstance(state_val, dict):
-                wm_val = state_val.get("workMode")
-                if isinstance(wm_val, (int, float)) and device.http_device_info:
+                wm_val = finite_int(state_val.get("workMode"))
+                if wm_val is not None and device.http_device_info:
                     cap = device.http_device_info.capability_by_instance("workMode")
                     if cap:
                         parsed = ParsedWorkMode.from_capability(cap)
-                        mode = parsed.mode_for_value(int(wm_val))
+                        mode = parsed.mode_for_value(wm_val)
                         if mode:
                             return mode.name
 

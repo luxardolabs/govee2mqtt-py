@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, origin_info
+from app.hass.discovery import device_info, finite_int, origin_info
 from app.hass.light import AVAILABILITY_TOPIC
 from app.hass.work_mode import ParsedWorkMode
 
@@ -80,7 +80,7 @@ def build_work_mode_select_state(device: Device) -> str:
     if not isinstance(state_val, dict):
         return ""
 
-    wm_val = state_val.get("workMode")
+    wm_val = finite_int(state_val.get("workMode"))
     if wm_val is None or not device.http_device_info:
         return ""
 
@@ -91,5 +91,5 @@ def build_work_mode_select_state(device: Device) -> str:
         return ""
 
     parsed = ParsedWorkMode.from_capability(wm_cap)
-    mode = parsed.mode_for_value(int(wm_val))
+    mode = parsed.mode_for_value(wm_val)
     return mode.name if mode else ""
