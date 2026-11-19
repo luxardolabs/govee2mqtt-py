@@ -35,3 +35,6 @@ Makefile.local
 .env.dev
 .env.prod
 .env.*.local
+
+# /adversarial-audit run reproductions (local cache, never committed)
+/.adversarial-audit/

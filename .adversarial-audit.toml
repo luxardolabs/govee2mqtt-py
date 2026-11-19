@@ -1,0 +1,54 @@
+# Adversarial audit registry (/adversarial-audit). [profile] is the owner-reviewed
+# statement of what an attacker wants here; [slices.*] record what was attacked.
+
+[profile]
+written = "2026-11-19"
+commit = "edb9238b63d8978c8c842bb1b3efa1cde9d57e70"
+crown_jewels = [
+  "control of the house's lights and appliances (power, brightness, colour, scenes, humidifier and heater targets)",
+  "the Govee account: GOVEE_API_KEY, GOVEE_EMAIL / GOVEE_PASSWORD, and the AWS IoT client certificate and key extracted into GOVEE_CACHE_DIR",
+  "the MQTT broker credentials and the Home Assistant discovery namespace (entities HA creates and trusts)",
+]
+actors = [
+  "a browser on the LAN visiting any web page (CSRF, DNS rebinding against the web UI on 0.0.0.0:8056)",
+  "any host on the LAN: the web UI directly, and spoofed UDP to 4002 (device status, scan replies) since the container runs on the host network",
+  "any client of the MQTT broker: publishes to gv2mqtt/# command topics and homeassistant/status",
+  "the Govee cloud and AWS IoT: device names, SKUs, scene lists and pushed state are attacker-shaped input to topics, discovery JSON and the web UI",
+  "the operator's honest mistake: a wrong .env, a proxy in front of the web UI, a broker that is down at start",
+]
+boundaries = [
+  "HTTP: app/web/server.py routes and assets/index.html (device and scene names rendered in the browser)",
+  "MQTT in: command topics parsed in app/hass/router.py and app/main.py",
+  "MQTT out: device/scene names and ids flowing into topic paths and HA discovery JSON (app/hass/*)",
+  "UDP in: LAN API datagrams on 4002 (app/lan_api/client.py)",
+  "cloud in: Platform API, undocumented API and IoT push payloads (app/platform_api, app/undoc_api, app/iot_api)",
+  "secrets at rest: P12 extraction and the cert/key files under GOVEE_CACHE_DIR (app/iot_api/client.py)",
+]
+hot_spots = [
+  { path = "app/web/server.py", why = "8 anonymous aiohttp routes (5 change device state) the sweep does not inventory (GOVEE2MQTT-24); Host/Origin guard has had three rounds of findings (GOVEE2MQTT-13, GOVEE2MQTT-19)" },
+  { path = "assets/index.html", why = "renders cloud-supplied device and scene names in the browser: stored XSS would bypass the Origin guard from inside" },
+  { path = "app/hass/router.py", why = "every MQTT command from any broker client lands here; topic segments carry device ids and instances" },
+  { path = "app/lan_api/client.py", why = "binds 0.0.0.0:4002 on the host network; any LAN host can forge device status or announce devices" },
+  { path = "app/iot_api/client.py", why = "handles the account password and writes the IoT private key to disk; mTLS push state is trusted input" },
+  { path = "app/platform_api/client.py", why = "scene cache single-flight changed this month (GOVEE2MQTT-19); shared quota with the live instance" },
+]
+out_of_scope = [
+  { path = "lan_scan.py", why = "operator-run diagnostic CLI outside the app; not deployed in the image's entry point" },
+]
+history = [
+  "GOVEE2MQTT-13: web UI controlled devices via unauthenticated GET (CSRF / DNS rebinding); fixed with POST + Host guard",
+  "GOVEE2MQTT-19: web guard and scene cache findings over three adversarial rounds (IDNA host forms, malformed Origin, proxy Host port, scene fetch stampede)",
+  "GOVEE2MQTT-20: dev stack on ll30 needed its own broker so it could not drive the live house lights on tyle01",
+  "GOVEE2MQTT-21: runtime image carried 6 fixable HIGH CVEs via pip and zlib",
+]
+
+[profile.surface]   # the sweep's `surface:` counts, copied verbatim
+routes = 0
+anon = 0
+money = 0
+credential = 0
+upload = 0
+webhook = 0
+mounts = 0
+jobs = 0
+tools = 0
