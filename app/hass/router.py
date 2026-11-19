@@ -167,7 +167,10 @@ class HassRouter:
             )
 
         for device in api_devices:
-            await self._publish_extra_entity_states(device)
+            try:
+                await self._publish_extra_entity_states(device)
+            except Exception:
+                logger.exception("Could not publish the entity states of %s", device)
 
         logger.info("Registration complete")
 
@@ -200,7 +203,7 @@ class HassRouter:
 
     async def _register_device_entities(self, device: Device) -> None:
         """Publish one device's non-light entity configs and record them."""
-        self._temperature_info[device.id] = []  # rebuilt by this registration
+        temperatures: list[dict[str, Any]] = []  # assigned when registration ends
         regs: dict[str, list[str]] = {
             "switch": [],
             "sensor": [],
@@ -267,7 +270,9 @@ class HassRouter:
 
                 # Temperature setting entities
                 if cap.kind == DeviceCapabilityKind.TEMPERATURE_SETTING:
-                    await self._register_temperature_entities(device, cap, regs)
+                    await self._register_temperature_entities(
+                        device, cap, regs, temperatures
+                    )
 
             # Track segment registration
             seg_range = get_segment_range(device)
@@ -293,6 +298,7 @@ class HassRouter:
             await self._register_humidifier_entity(device, regs)
 
         self._registrations[device.id] = regs
+        self._temperature_info[device.id] = temperatures
         await asyncio.sleep(0.1)
 
     async def _register_work_mode_entities(
@@ -371,7 +377,11 @@ class HassRouter:
             regs["select"].append("workMode")
 
     async def _register_temperature_entities(
-        self, device: Device, cap: DeviceCapability, regs: dict[str, list[str]]
+        self,
+        device: Device,
+        cap: DeviceCapability,
+        regs: dict[str, list[str]],
+        temperatures: list[dict[str, Any]],
     ) -> None:
         """Register temperature number entities for TEMPERATURE_SETTING capabilities."""
         # The entity works in the user's temperature scale (or the device's own
@@ -392,7 +402,7 @@ class HassRouter:
         await self.mqtt.publish_json(disco_topic, config, retain=True)
         regs["temperature"].append(cap.instance)
 
-        self._temperature_info.setdefault(device.id, []).append(
+        temperatures.append(
             {
                 "instance": cap.instance,
                 "unit": unit,

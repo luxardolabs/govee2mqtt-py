@@ -54,6 +54,8 @@ class StateManager:
         ] = {}  # loop time each last read started
         self._pending_reads: dict[str, asyncio.Task[bool]] = {}
         self._read_locks: dict[str, asyncio.Lock] = {}
+        self._read_tasks: set[asyncio.Task[bool]] = set()  # queued and running reads
+        self._closed = False
 
     @property
     def api_client(self) -> GoveeApiClient:
@@ -140,14 +142,16 @@ class StateManager:
                 skipped += 1
                 continue
             device = self.get_or_create_device(info.sku, info.device)
+            device.sku = info.sku  # the account names the model, not a LAN reply
             device.set_http_device_info(info)
-            if device.lan_device is not None and (
-                info.device_type != DeviceType.LIGHT
-                or device.lan_device.sku != info.sku
-            ):
-                # Only lights use LAN control, and the LAN reply must name the
-                # model the account lists: otherwise the device is cloud-only.
-                logger.warning("Dropping LAN control of %s: not a LAN light", device)
+            lan_sku = device.lan_device.sku if device.lan_device else info.sku
+            if info.device_type != DeviceType.LIGHT or lan_sku != info.sku:
+                # Only lights use LAN control, and a LAN reply must name the model
+                # the account lists: otherwise the device is cloud-only.
+                if device.lan_device is not None:
+                    logger.warning(
+                        "Dropping LAN control of %s: not a LAN light", device
+                    )
                 device.clear_lan_device()
                 if self._lan_client is not None:
                     self._lan_client.forget(device.id)
@@ -182,12 +186,13 @@ class StateManager:
         # Try LAN first (saves Platform API quota)
         if self._can_use_lan(device):
             try:
-                assert device.lan_device is not None
+                bound = device.lan_device
+                assert bound is not None
                 assert self._lan_client is not None
                 status = await self._lan_client.query_status(
-                    device.lan_device, timeout=LAN_POLL_TIMEOUT
+                    bound, timeout=LAN_POLL_TIMEOUT
                 )
-                if status is not None:
+                if status is not None and device.lan_device is bound:
                     device.set_lan_device_status(status)
                     device.set_last_polled()
                     return True
@@ -227,16 +232,21 @@ class StateManager:
         one read of the shared daily quota, a request is always answered by a
         read that starts after it, and results apply in the order they were read.
         """
+        if self._closed:
+            return False
         pending = self._pending_reads.get(device.id)
         if pending is None or pending.done():
             pending = asyncio.create_task(self._queued_read(device))
             self._pending_reads[device.id] = pending
+            self._read_tasks.add(pending)
+            pending.add_done_callback(self._read_tasks.discard)
         # shield: one caller giving up does not cancel the read the others share
         return await asyncio.shield(pending)
 
     async def close(self) -> None:
-        """Cancel queued Platform API reads (shutdown)."""
-        reads = list(self._pending_reads.values())
+        """Stop Platform API reads (shutdown): cancel queued and running ones, refuse new."""
+        self._closed = True
+        reads = list(self._read_tasks)
         self._pending_reads.clear()
         for task in reads:
             task.cancel()

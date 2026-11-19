@@ -138,6 +138,8 @@ async def start_lan_client(
             status = await lan_client.query_status(
                 lan_dev, timeout=LAN_PROBE_TIMEOUT, retry_interval=LAN_PROBE_TIMEOUT
             )
+            if device.lan_device is not lan_dev:
+                return False  # unbound meanwhile (an account re-read): not bound now
             if status is not None:
                 device.set_lan_device_status(status)
                 logger.info(
@@ -354,9 +356,11 @@ async def run() -> None:
     finally:
         poll_task.cancel()
         disco_task.cancel()
+        # The web server stops first (waiting briefly for requests in flight), so
+        # nothing starts a Platform read once the state manager has closed.
+        await web_runner.cleanup()
         await router.close()
         await state_manager.close()
-        await web_runner.cleanup()
         if iot_client:
             await iot_client.stop()
         if lan_client:

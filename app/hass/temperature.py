@@ -148,6 +148,10 @@ def build_temperature_state_payload(
         temp = state_val
     if isinstance(temp, bool) or not isinstance(temp, (int, float)):
         return None
+    if (
+        not -1000 < temp < 1000
+    ):  # not a room temperature in either unit (inf, nan, huge)
+        return None
 
     from_unit = (
         _unit_letter(reported_unit) or _capability_unit(device, instance) or unit

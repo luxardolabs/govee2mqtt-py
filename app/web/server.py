@@ -345,6 +345,9 @@ async def handle_scene(request: web.Request) -> web.Response:
     return web.json_response(device_to_json(device))
 
 
+WEB_SHUTDOWN_TIMEOUT = 2.0
+
+
 async def start_web_server(
     state_manager: StateManager,
     router: HassRouter,
@@ -356,7 +359,8 @@ async def start_web_server(
     app = _build_app(
         state_manager, router, assets_path, default_allowed_hosts(allowed_hosts)
     )
-    runner = web.AppRunner(app)
+    # Shutdown waits this long for requests in flight, inside Docker's 10 s stop.
+    runner = web.AppRunner(app, shutdown_timeout=WEB_SHUTDOWN_TIMEOUT)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()

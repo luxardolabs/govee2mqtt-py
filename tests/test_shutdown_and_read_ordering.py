@@ -125,7 +125,7 @@ async def _disco(lo_f: int, hi_f: int) -> list[dict[str, Any]]:
     info = dev.http_device_info
     assert info is not None
     regs: dict[str, list[str]] = {"temperature": []}
-    await router._register_temperature_entities(dev, info.capabilities[1], regs)
+    await router._register_temperature_entities(dev, info.capabilities[1], regs, [])
     return [json.loads(p) for t, p, _ in mqtt.published if t.endswith("/config")]
 
 
