@@ -11,21 +11,29 @@ services:
     network_mode: host
     # The deployed service ranks last for the OOM killer (repo.compose_oom_ranked).
     oom_score_adj: -500
-    # The container's settings come from the env file the deploy chose: `.env` by default (a plain
-    # `docker compose up`, the prod node), `.env.dev` for the dev stack, which names itself here with
-    # GOVEE_ENV_FILE=.env.dev. Without it the dev container would read `.env`, the live instance's.
     env_file:
-      - ${GOVEE_ENV_FILE:-.env}
+      - .env
     volumes:
       - govee2mqtt_py_data:/data
+    # The broker comes from the env file compose interpolates: `.env` for a plain `docker compose up`
+    # (the same values env_file gives), `.env.dev` for `make dev-deploy`, so the dev stack never
+    # reaches the broker in `.env`. A missing host fails the deploy rather than falling back to it.
     environment:
       - GOVEE_CACHE_DIR=/data
+      - GOVEE_MQTT_HOST=${GOVEE_MQTT_HOST:?set GOVEE_MQTT_HOST in the env file compose reads}
+      - GOVEE_MQTT_PORT=${GOVEE_MQTT_PORT:-1883}
+      - GOVEE_MQTT_USER=${GOVEE_MQTT_USER:-}
+      - GOVEE_MQTT_PASSWORD=${GOVEE_MQTT_PASSWORD:-}
+      - GOVEE_MQTT_HOST_FILE=${GOVEE_MQTT_HOST_FILE:-}
+      - GOVEE_MQTT_PORT_FILE=${GOVEE_MQTT_PORT_FILE:-}
+      - GOVEE_MQTT_USER_FILE=${GOVEE_MQTT_USER_FILE:-}
+      - GOVEE_MQTT_PASSWORD_FILE=${GOVEE_MQTT_PASSWORD_FILE:-}
 
   # The dev stack's own broker (profile `dev`, started only by `make dev-deploy`): a dev copy on a
   # shared broker would take Home Assistant's commands on the fixed `gv2mqtt/` topics and publish
   # over the live instance's availability and discovery. Published on the dev host's loopback only,
   # where the host-network collector reaches it (.env.dev: GOVEE_MQTT_HOST=127.0.0.1,
-  # GOVEE_MQTT_PORT=18831); nothing off the host does.
+  # GOVEE_MQTT_PORT=18831, empty user and password); nothing off the host does.
   mosquitto:
     profiles: [dev]
     image: eclipse-mosquitto:2.0.22

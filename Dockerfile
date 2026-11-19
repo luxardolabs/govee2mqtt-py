@@ -37,7 +37,8 @@ WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 # The app never runs pip, and pip vendors its own urllib3 and msgpack, which no upgrade reaches:
-# the runtime carries no pip, in the venv or in the system Python.
+# pip is uninstalled from the venv and the system Python (only ensurepip's bundled wheel, which
+# nothing imports, stays in the base image).
 RUN /app/.venv/bin/python -m pip uninstall -y pip && python -m pip uninstall -y pip
 COPY assets/ assets/
 ENV PATH="/app/.venv/bin:$PATH"
@@ -59,5 +60,9 @@ ENTRYPOINT ["python", "-m", "app.main"]
 # ── test: what `make test` builds (luxarch --emit test-block). Never deployed.
 FROM production AS test
 COPY --from=builder-dev /app/.venv /app/.venv
+# The dev venv brings pip back; the suite runs without it, as the shipped runtime does.
+USER root
+RUN /app/.venv/bin/python -m pip uninstall -y pip
+USER govee
 COPY tests/ tests/
 ENTRYPOINT []

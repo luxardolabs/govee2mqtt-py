@@ -476,6 +476,19 @@ class TestWebSecurity:
         )
         assert proxied.status == 200
 
+    @pytest.mark.parametrize("origin", ["http://[::1", "http://a]b"])
+    async def test_malformed_origin_is_refused_not_a_server_error(
+        self,
+        aiohttp_client: AiohttpClient,
+        app: web.Application,
+        sm: MagicMock,
+        origin: str,
+    ) -> None:
+        client = await aiohttp_client(app)
+        resp = await client.post(self.POWER_ON, json={}, headers={"Origin": origin})
+        assert resp.status == 403
+        sm.device_power_on.assert_not_called()
+
     async def test_a_listed_ip_is_accepted_as_a_proxy_origin(
         self, aiohttp_client: AiohttpClient, tmp_path: Path
     ) -> None:

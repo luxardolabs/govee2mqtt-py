@@ -124,10 +124,13 @@ def _origin_allowed(
     Only listed hosts count, never any IP literal: a page served by another LAN device has an
     IP origin, so an IP is accepted here only when GOVEE_HTTP_ALLOWED_HOSTS names it.
     """
-    parts = urlsplit(origin)
+    try:
+        parts = urlsplit(origin)
+        name = parts.hostname
+    except ValueError:  # an Origin no browser sends ("http://[::1"): refused, not a 500
+        return False
     if parts.netloc.lower() == request_host.lower():
         return True
-    name = parts.hostname
     if not name:
         return False
     return _canonical_host(name) in allowed_hosts
