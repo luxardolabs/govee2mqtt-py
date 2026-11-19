@@ -6,13 +6,11 @@ import asyncio
 import logging
 import signal
 import sys
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app import __version__
 from app.config import Config
 from app.core.logging_config import configure_logging
-from app.device.device import Device
 from app.hass.mqtt_client import MqttClient
 from app.hass.router import HASS_REGISTER_DELAY, HassRouter
 from app.iot_api.client import (
@@ -24,6 +22,7 @@ from app.iot_api.models import IotStatePacket, merge_iot_state
 from app.lan_api.client import LanClient
 from app.lan_api.models import LanDevice
 from app.platform_api.client import GoveeApiClient
+from app.platform_api.models import DeviceType
 from app.service.state_manager import StateManager
 from app.undoc_api.client import GoveeUndocApi
 from app.web.server import start_web_server
@@ -36,13 +35,9 @@ POLL_INTERVAL = 30  # seconds
 # how many a LAN host can add by answering scans with made-up ids.
 MAX_LAN_ONLY_DEVICES = 32
 
-# A device known at one LAN address is believed to have moved only after it has
-# not answered there for this long, and the new address answers a status query.
-LAN_MOVE_QUIET = timedelta(seconds=90)
-
-# A reply from a new or moved device is answered with ONE status request: the
-# sender may be forged, so the bridge must not send it a stream of datagrams.
-# A missed answer is filled in by the periodic poll.
+# A newly bound device is sent ONE status request: the sender may be forged, so
+# the bridge must not send it a stream of datagrams. A missed answer is filled in
+# by the periodic poll.
 LAN_PROBE_TIMEOUT = 1.0
 
 
@@ -80,47 +75,6 @@ async def mqtt_message_loop(mqtt: MqttClient, router: HassRouter) -> None:
             logger.exception("Error dispatching %s: %s", topic, exc)
 
 
-async def _move_lan_device(
-    lan_client: LanClient, device: Device, lan_dev: LanDevice
-) -> bool:
-    """Whether *device*, known at one LAN address, has really moved to *lan_dev*'s.
-
-    The LAN protocol is unauthenticated, so a reply naming a known device from a
-    new address is believed only when the device has stopped answering where it
-    was, the reply claims the same model, and the new address answers a status
-    query itself.
-    """
-    current = device.lan_device
-    assert current is not None
-    if lan_dev.sku != current.sku:
-        logger.warning(
-            "Ignoring LAN reply from %s claiming %s as %s (it answered as %s)",
-            lan_dev.ip,
-            lan_dev.device,
-            lan_dev.sku,
-            current.sku,
-        )
-        return False
-    last_answer = device.last_lan_device_status_update
-    if last_answer is not None and datetime.now(UTC) - last_answer < LAN_MOVE_QUIET:
-        logger.warning(
-            "Ignoring LAN reply from %s for %s: it still answers at %s",
-            lan_dev.ip,
-            device,
-            current.ip,
-        )
-        return False
-    status = await lan_client.query_status(
-        lan_dev, timeout=LAN_PROBE_TIMEOUT, retry_interval=LAN_PROBE_TIMEOUT
-    )
-    if status is None:
-        return False
-    device.set_lan_device(lan_dev)
-    device.set_lan_device_status(status)
-    logger.warning("LAN device %s moved from %s to %s", device, current.ip, lan_dev.ip)
-    return True
-
-
 async def start_lan_client(
     config: Config, state_manager: StateManager
 ) -> LanClient | None:
@@ -156,6 +110,16 @@ async def start_lan_client(
                 return False
             # A LAN device the account does not list: create it from LAN info
             device = state_manager.get_or_create_device(lan_dev.sku, lan_dev.device)
+        elif (
+            device.http_device_info is not None
+            and device.http_device_info.device_type != DeviceType.LIGHT
+        ):
+            # Govee's LAN API covers lights only: any other account device is
+            # controlled through the cloud, whatever a LAN reply claims.
+            logger.debug(
+                "Ignoring LAN reply from %s for %s: not a light", lan_dev.ip, device
+            )
+            return False
         elif device.http_device_info is not None and lan_dev.sku != device.sku:
             # The account knows this id as another model: the reply is not that device.
             logger.warning(
@@ -166,8 +130,6 @@ async def start_lan_client(
                 device.sku,
             )
             return False
-        elif device.lan_device is not None:
-            return await _move_lan_device(lan_client, device, lan_dev)
         device.set_lan_device(lan_dev)
         logger.info("LAN discovered: %s at %s", device, lan_dev.ip)
 
@@ -420,14 +382,16 @@ def main() -> None:
     )
 
     loop = asyncio.new_event_loop()
+    main_task = loop.create_task(run())
 
-    # Graceful shutdown on SIGTERM/SIGINT
+    # Graceful shutdown on SIGTERM/SIGINT: cancelling run() lets its cleanup run
+    # (web server, IoT and LAN clients, MQTT disconnect, pending re-registration).
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, lambda: loop.stop())
+        loop.add_signal_handler(sig, main_task.cancel)
 
     try:
-        loop.run_until_complete(run())
-    except KeyboardInterrupt:
+        loop.run_until_complete(main_task)
+    except asyncio.CancelledError, KeyboardInterrupt:
         logger.info("Shutting down")
     finally:
         loop.close()

@@ -8,6 +8,7 @@ client that is never connected.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
@@ -21,6 +22,7 @@ from paho.mqtt.enums import CallbackAPIVersion
 
 import app.hass.router as router_mod
 import app.main as main_mod
+import app.service.state_manager as sm_mod
 from app.device.device import Device
 from app.hass.mqtt_client import MqttClient
 from app.hass.router import HassRouter
@@ -266,20 +268,26 @@ async def test_shutdown_cancels_a_pending_reregistration(
 # ======================================================================
 
 
-async def test_request_platform_data_burst_costs_one_cloud_read() -> None:
+async def test_request_platform_data_burst_costs_one_cloud_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sm_mod, "PLATFORM_STATE_MIN_INTERVAL", 0.2)
     sm, router, _mqtt, api = _rig()
     _add(sm, REAL_ID, _light_caps())
     await _drive_loop(
         router, [(f"gv2mqtt/{REAL_TOPIC}/request-platform-data", b"")] * 200
     )
+    await asyncio.gather(*router._refresh_tasks.values())
     n = api.get_device_state.await_count
-    assert n <= 5, f"200 button messages made {n} Platform API state calls"
+    # the refresh running when the burst arrives, then one more read after it
+    assert n <= 2, f"200 button messages made {n} Platform API state calls"
 
 
 async def test_control_one_press_one_call() -> None:
     sm, router, _mqtt, api = _rig()
     _add(sm, REAL_ID, _light_caps())
     await _drive_loop(router, [(f"gv2mqtt/{REAL_TOPIC}/request-platform-data", b"")])
+    await asyncio.gather(*router._refresh_tasks.values())
     assert api.get_device_state.await_count == 1
 
 

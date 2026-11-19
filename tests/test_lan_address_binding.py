@@ -1,10 +1,13 @@
-"""Which LAN address a known device's commands go to, when forged replies name it.
+"""Which LAN address a device's commands go to, when replies name it from elsewhere.
 
 The LAN protocol is unauthenticated: any host can answer a scan with any device's
-id and model. A device keeps its first address; it moves only when it has
-stopped answering there, the reply claims the same model, and the new address
-answers one status request itself. No real network: LanClient.start is replaced
-and the sender socket is a recording mock.
+id and model. An address is trusted as a device while it answers a unicast scan
+with that device's id. A known device moves only when the new address answers as
+it and the current address no longer does. Only lights take a LAN address
+(Govee's LAN API covers lights only); every other account device uses the cloud.
+
+The fake LAN below answers the bridge's unicast scans and status requests from a
+table of which device answers at which address. No real network is used.
 """
 
 from __future__ import annotations
@@ -12,86 +15,112 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
-from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import app.lan_api.client as client_mod
 import app.main as main_mod
-from app.core.color import DeviceColor
 from app.lan_api.client import LanClient
-from app.lan_api.models import LanDeviceStatus
+from app.lan_api.models import CMD_PORT, LISTEN_PORT, SCAN_PORT
 from app.platform_api.models import DeviceType, HttpDeviceInfo
 from app.service.state_manager import StateManager
 
 A_ID, A_IP = "AA:BB:CC:DD:EE:FF:00:01", "10.0.0.11"  # account light on the LAN
 B_ID, B_IP = "AA:BB:CC:DD:EE:FF:00:02", "10.0.0.12"  # second account light on the LAN
+HEATER_ID = "AA:BB:CC:DD:EE:FF:00:03"  # account heater (cloud only)
 LATE_ID, LATE_IP = (
     "AA:BB:CC:DD:EE:FF:00:04",
     "10.0.0.14",
 )  # account light, powers on late
 ATTACKER = "10.0.0.66"
 SKU = "H6072"
-STATUS = LanDeviceStatus(
-    on=True, brightness=50, color=DeviceColor(), color_temperature_kelvin=0
-)
+IDENTITY = 0.05  # identity-check and first-status wait in these tests, in seconds
+SETTLE = 0.3  # long enough for one decision: two identity checks and a status probe
 
 
-def _info(dev: str, name: str) -> HttpDeviceInfo:
+def _info(
+    dev: str, name: str, kind: DeviceType = DeviceType.LIGHT, sku: str = SKU
+) -> HttpDeviceInfo:
     return HttpDeviceInfo(
-        sku=SKU,
-        device=dev,
-        device_name=name,
-        device_type=DeviceType.LIGHT,
-        capabilities=[],
+        sku=sku, device=dev, device_name=name, device_type=kind, capabilities=[]
     )
 
 
-class Bridge:
-    """The real start_lan_client callback and LanClient intake, with a recording socket."""
+def _scan_reply(dev: str, sku: str = SKU) -> bytes:
+    return json.dumps(
+        {"msg": {"cmd": "scan", "data": {"device": dev, "sku": sku}}}
+    ).encode()
 
-    def __init__(
-        self, sm: StateManager, lan: LanClient, sent: list[tuple[bytes, str]]
-    ) -> None:
+
+STATUS_REPLY = json.dumps(
+    {
+        "msg": {
+            "cmd": "devStatus",
+            "data": {"onOff": 1, "brightness": 50, "color": {"r": 1, "g": 2, "b": 3}},
+        }
+    }
+).encode()
+
+
+class FakeLan:
+    """Which device answers at which address: unicast scans and status requests."""
+
+    def __init__(self, sm: StateManager, lan: LanClient) -> None:
         self.sm = sm
         self.lan = lan
-        self.sent = sent
-        # Which addresses answer a status request, as the stubbed query_status sees them
-        self.answering: set[str] = set()
+        self.at: dict[str, str] = {}  # address -> the id it answers scans with
+        self.sent: list[tuple[str, int]] = []
+        self.sock = MagicMock(spec=socket.socket)
+        self.sock.sendto.side_effect = self._sendto
+
+    def _sendto(self, data: bytes, addr: tuple[str, int]) -> None:
+        ip, port = addr
+        self.sent.append(addr)
+        dev = self.at.get(ip)
+        if dev is None:
+            return
+        loop = asyncio.get_running_loop()
+        if port == SCAN_PORT:
+            loop.call_soon(
+                self.lan._handle_datagram, _scan_reply(dev), (ip, LISTEN_PORT)
+            )
+        elif port == CMD_PORT and b"devStatus" in data:
+            loop.call_soon(self.lan._handle_datagram, STATUS_REPLY, (ip, LISTEN_PORT))
+
+    def send(self, dev: str, sender: str, sku: str = SKU) -> None:
+        self.lan._handle_datagram(_scan_reply(dev, sku), (sender, LISTEN_PORT))
 
     async def reply(self, dev: str, sender: str, sku: str = SKU) -> None:
-        raw = json.dumps(
-            {"msg": {"cmd": "scan", "data": {"device": dev, "sku": sku}}}
-        ).encode()
-        self.lan._handle_datagram(raw, (sender, 4002))
-        for _ in range(5):
-            await asyncio.sleep(0)
+        """A scan reply naming *dev* arrives from *sender*; wait for the decision."""
+        self.send(dev, sender, sku)
+        await asyncio.sleep(SETTLE)
 
     def ip_of(self, dev: str) -> str | None:
         device = self.sm.get_device_by_id(dev)
         assert device is not None
         return device.lan_device.ip if device.lan_device else None
 
-    def went_quiet(self, dev: str) -> None:
-        device = self.sm.get_device_by_id(dev)
-        assert device is not None
-        device.last_lan_device_status_update = datetime.now(UTC) - timedelta(minutes=5)
 
-
-async def _bridge(monkeypatch: pytest.MonkeyPatch) -> Bridge:
+async def _lan(monkeypatch: pytest.MonkeyPatch) -> FakeLan:
+    monkeypatch.setattr(client_mod, "_IDENTITY_TIMEOUT", IDENTITY)
+    monkeypatch.setattr(main_mod, "LAN_PROBE_TIMEOUT", IDENTITY)
     api = MagicMock()
     api.set_power_state = AsyncMock()
     sm = StateManager(api)
     for dev, name in ((A_ID, "A"), (B_ID, "B"), (LATE_ID, "Late")):
         sm.get_or_create_device(SKU, dev).set_http_device_info(_info(dev, name))
-    sent: list[tuple[bytes, str]] = []
-    sock = MagicMock(spec=socket.socket)
-    sock.sendto.side_effect = lambda data, addr: sent.append((data, addr[0]))
+    sm.get_or_create_device("H7131", HEATER_ID).set_http_device_info(
+        _info(HEATER_ID, "Heater", DeviceType.HEATER, "H7131")
+    )
+    holder: dict[str, FakeLan] = {}
 
     async def fake_start(self: LanClient, cb: Any) -> None:
         self._on_device_discovered = cb
-        self._sender_sock = sock
+        fake = FakeLan(sm, self)
+        holder["lan"] = fake
+        self._sender_sock = fake.sock
 
     cfg = MagicMock(
         lan_enabled=True,
@@ -100,117 +129,167 @@ async def _bridge(monkeypatch: pytest.MonkeyPatch) -> Bridge:
         lan_disco_timeout=0,
     )
     with patch.object(LanClient, "start", fake_start):
-        lan = await main_mod.start_lan_client(cfg, sm)
-    assert lan is not None
-    sm.lan_client = lan
-    bridge = Bridge(sm, lan, sent)
-
-    async def query_status(
-        lan_dev: Any, timeout: float = 10.0, retry_interval: float = 0.35
-    ) -> LanDeviceStatus | None:
-        return STATUS if lan_dev.ip in bridge.answering else None
-
-    monkeypatch.setattr(lan, "query_status", query_status)
-    bridge.answering = {A_IP, B_IP, LATE_IP}
-    await bridge.reply(A_ID, A_IP)
-    await bridge.reply(B_ID, B_IP)
-    return bridge
+        started = await main_mod.start_lan_client(cfg, sm)
+    assert started is not None
+    sm.lan_client = started
+    fake = holder["lan"]
+    fake.at = {A_IP: A_ID, B_IP: B_ID}
+    await fake.reply(A_ID, A_IP)
+    await fake.reply(B_ID, B_IP)
+    assert (fake.ip_of(A_ID), fake.ip_of(B_ID)) == (A_IP, B_IP)
+    return fake
 
 
-async def test_known_light_keeps_its_address_against_a_forged_reply(
+# ---------------------------------------------------------------- a light that is where it was
+
+
+async def test_forged_reply_does_not_move_a_light(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    bridge = await _bridge(monkeypatch)
-    bridge.answering.add(ATTACKER)  # the attacker answers status requests too
-    await bridge.reply(A_ID, ATTACKER)
-    assert bridge.ip_of(A_ID) == A_IP
+    lan = await _lan(monkeypatch)
+    await lan.reply(A_ID, ATTACKER)
+    assert lan.ip_of(A_ID) == A_IP
 
 
-async def test_alternating_replies_never_hand_over_the_light(
+async def test_impersonator_cannot_take_a_light_that_still_answers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    bridge = await _bridge(monkeypatch)
-    bridge.answering.add(ATTACKER)
+    lan = await _lan(monkeypatch)
+    lan.at[ATTACKER] = A_ID  # the attacker answers scans as A too
     owners = []
-    for _ in range(10):
-        await bridge.reply(A_ID, A_IP)
-        await bridge.reply(A_ID, ATTACKER)
-        owners.append(bridge.ip_of(A_ID))
-    assert owners == [A_IP] * 10
+    for _ in range(3):
+        await lan.reply(A_ID, A_IP)
+        await lan.reply(A_ID, ATTACKER)
+        owners.append(lan.ip_of(A_ID))
+    assert owners == [A_IP] * 3
 
 
 async def test_spoofed_source_cannot_point_one_light_at_another(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    bridge = await _bridge(monkeypatch)
-    await bridge.reply(A_ID, B_IP)
-    assert bridge.ip_of(A_ID) == A_IP
+    lan = await _lan(monkeypatch)
+    await lan.reply(A_ID, B_IP)  # B's address answers scans as B, not as A
+    assert lan.ip_of(A_ID) == A_IP
+
+
+async def test_reply_claiming_another_model_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lan = await _lan(monkeypatch)
+    del lan.at[A_IP]
+    lan.at["10.0.0.21"] = A_ID
+    await lan.reply(A_ID, "10.0.0.21", sku="H9999")
+    assert lan.ip_of(A_ID) == A_IP
+
+
+# ---------------------------------------------------------------- a light that really moved
 
 
 async def test_light_that_moved_is_followed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A real move (a new DHCP lease): silent at the old address, answering at the new."""
-    bridge = await _bridge(monkeypatch)
-    bridge.went_quiet(A_ID)
-    bridge.answering.discard(A_IP)
-    bridge.answering.add("10.0.0.21")
-    await bridge.reply(A_ID, "10.0.0.21")
-    assert bridge.ip_of(A_ID) == "10.0.0.21"
+    lan = await _lan(monkeypatch)
+    del lan.at[A_IP]
+    lan.at["10.0.0.21"] = A_ID
+    await lan.reply(A_ID, "10.0.0.21")
+    assert lan.ip_of(A_ID) == "10.0.0.21"
 
 
-async def test_move_needs_the_new_address_to_answer(
+async def test_lights_that_swap_addresses_are_both_followed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    bridge = await _bridge(monkeypatch)
-    bridge.went_quiet(A_ID)
-    await bridge.reply(A_ID, ATTACKER)  # the attacker does not answer status
-    assert bridge.ip_of(A_ID) == A_IP
+    lan = await _lan(monkeypatch)
+    lan.at = {A_IP: B_ID, B_IP: A_ID}  # a router restart swapped their leases
+    await lan.reply(A_ID, B_IP)
+    await lan.reply(B_ID, A_IP)
+    assert (lan.ip_of(A_ID), lan.ip_of(B_ID)) == (B_IP, A_IP)
 
 
-async def test_move_must_claim_the_same_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    bridge = await _bridge(monkeypatch)
-    await bridge.reply("C0:FF:EE:00:00:00:00:01", "10.0.0.20", sku="H6008")
-    bridge.went_quiet("C0:FF:EE:00:00:00:00:01")
-    bridge.answering.add(ATTACKER)
-    await bridge.reply("C0:FF:EE:00:00:00:00:01", ATTACKER, sku="H9999")
-    assert bridge.ip_of("C0:FF:EE:00:00:00:00:01") == "10.0.0.20"
+async def test_forged_replies_do_not_keep_a_moved_light_lost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each sender has its own check slot: a forger's replies cannot use up the light's."""
+    lan = await _lan(monkeypatch)
+    del lan.at[A_IP]
+    lan.at["10.0.0.21"] = A_ID
+    for _ in range(3):
+        await lan.reply(A_ID, ATTACKER)  # an address that does not answer as A
+    await lan.reply(A_ID, "10.0.0.21")
+    assert lan.ip_of(A_ID) == "10.0.0.21"
 
 
-async def test_move_attempts_are_rate_limited(monkeypatch: pytest.MonkeyPatch) -> None:
-    bridge = await _bridge(monkeypatch)
-    bridge.went_quiet(A_ID)
-    probes: list[str] = []
+async def test_moved_address_must_answer_as_the_light(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lan = await _lan(monkeypatch)
+    del lan.at[A_IP]  # the light went quiet
+    await lan.reply(A_ID, ATTACKER)  # from an address that does not answer as A
+    assert lan.ip_of(A_ID) == A_IP
 
-    async def counting_query(
-        lan_dev: Any, timeout: float = 10.0, retry_interval: float = 0.35
-    ) -> None:
-        probes.append(lan_dev.ip)
 
-    monkeypatch.setattr(bridge.lan, "query_status", counting_query)
-    for k in range(200):
-        await bridge.reply(A_ID, "192.0.2.1" if k % 2 else "192.0.2.2")
-    assert len(probes) == 1, probes
+async def test_move_checks_per_sender_are_rate_limited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lan = await _lan(monkeypatch)
+    lan.sent.clear()
+    for _ in range(50):
+        lan.send(A_ID, ATTACKER)
+        await asyncio.sleep(0)
+    await asyncio.sleep(SETTLE)
+    assert lan.sent.count((ATTACKER, SCAN_PORT)) == 1
+
+
+# ---------------------------------------------------------------- new devices
+
+
+async def test_concurrent_first_replies_bind_one_address_everywhere(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lan = await _lan(monkeypatch)
+    lan.at[LATE_IP] = LATE_ID
+    lan.send(LATE_ID, LATE_IP)
+    lan.send(LATE_ID, ATTACKER)
+    await asyncio.sleep(SETTLE)
+    assert lan.ip_of(LATE_ID) == LATE_IP
+    assert lan.lan._known_devices[LATE_ID].ip == LATE_IP
 
 
 async def test_refused_ids_do_not_lock_out_a_late_account_light(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    bridge = await _bridge(monkeypatch)
+    lan = await _lan(monkeypatch)
     for i in range(300):
-        await bridge.reply(f"FE:ED:00:00:00:00:{i // 256:02X}:{i % 256:02X}", ATTACKER)
-    await bridge.reply(LATE_ID, LATE_IP)
-    assert bridge.ip_of(LATE_ID) == LATE_IP
+        lan.send(f"FE:ED:00:00:00:00:{i // 256:02X}:{i % 256:02X}", ATTACKER)
+    await asyncio.sleep(SETTLE)
+    lan.at[LATE_IP] = LATE_ID
+    await lan.reply(LATE_ID, LATE_IP)
+    assert lan.ip_of(LATE_ID) == LATE_IP
 
 
 async def test_a_new_device_gets_one_status_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The sender may be forged: the bridge answers a reply with one datagram, not a stream."""
-    bridge = await _bridge(monkeypatch)
-    monkeypatch.setattr(
-        bridge.lan, "query_status", LanClient.query_status.__get__(bridge.lan)
-    )
-    monkeypatch.setattr(main_mod, "LAN_PROBE_TIMEOUT", 0.05)
-    bridge.sent.clear()
-    await bridge.reply("C0:FF:EE:00:00:00:00:09", "192.0.2.9")
-    await asyncio.sleep(0.2)
-    assert [ip for _, ip in bridge.sent] == ["192.0.2.9"]
+    """The sender may be forged: a reply is answered with one datagram, not a stream."""
+    lan = await _lan(monkeypatch)
+    lan.sent.clear()
+    await lan.reply("C0:FF:EE:00:00:00:00:09", "192.0.2.9")
+    assert [a for a in lan.sent if a[0] == "192.0.2.9"] == [("192.0.2.9", CMD_PORT)]
+
+
+# ---------------------------------------------------------------- lights only
+
+
+async def test_account_heater_never_takes_a_lan_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lan = await _lan(monkeypatch)
+    lan.at[ATTACKER] = HEATER_ID
+    await lan.reply(HEATER_ID, ATTACKER, sku="H7131")
+    assert lan.ip_of(HEATER_ID) is None
+
+
+async def test_account_light_takes_its_lan_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lan = await _lan(monkeypatch)
+    lan.at[LATE_IP] = LATE_ID
+    await lan.reply(LATE_ID, LATE_IP)
+    assert lan.ip_of(LATE_ID) == LATE_IP

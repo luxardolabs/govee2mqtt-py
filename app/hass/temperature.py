@@ -65,10 +65,20 @@ def target_temperature_range(
     if constraints is None:
         return None
     low, high, device_unit = constraints
-    return (
-        math.ceil(convert_temperature(low, device_unit, unit)),
-        math.floor(convert_temperature(high, device_unit, unit)),
-    )
+    whole_low = math.ceil(convert_temperature(low, device_unit, unit))
+    whole_high = math.floor(convert_temperature(high, device_unit, unit))
+    if whole_low > whole_high:
+        return None  # no whole degree of *unit* lies inside the device's range
+    return (whole_low, whole_high)
+
+
+def settable_unit(cap: DeviceCapability, preferred: str) -> str | None:
+    """The unit a target is set in: *preferred*, unless the device's range holds no
+    whole degree of it, then the device's own unit. None when there is no range."""
+    if target_temperature_range(cap, preferred) is not None:
+        return preferred
+    constraints = parse_temperature_constraints(cap)
+    return constraints[2] if constraints is not None else None
 
 
 def build_temperature_number_config(

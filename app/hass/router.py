@@ -54,6 +54,7 @@ from app.hass.switch import (
 from app.hass.temperature import (
     build_temperature_number_config,
     build_temperature_state_payload,
+    settable_unit,
     target_temperature_range,
 )
 from app.hass.work_mode import ParsedWorkMode
@@ -111,6 +112,10 @@ class HassRouter:
         self._temperature_info: dict[str, list[dict[str, Any]]] = {}
         # The pending re-registration after HA comes online (one at a time)
         self._reregister_task: asyncio.Task[None] | None = None
+        # Background state refreshes: one task per device, re-run once when a
+        # request arrives while it runs (see _post_command_state_update)
+        self._refresh_tasks: dict[str, asyncio.Task[None]] = {}
+        self._refresh_again: set[str] = set()
 
     # ------------------------------------------------------------------
     # Registration
@@ -368,11 +373,11 @@ class HassRouter:
         self, device: Device, cap: DeviceCapability, regs: dict[str, list[str]]
     ) -> None:
         """Register temperature number entities for TEMPERATURE_SETTING capabilities."""
-        # The entity works in the user's temperature scale, so its range is
-        # converted from the device's unit into that scale.
-        unit = self.state_manager.temperature_scale
-        temp_range = target_temperature_range(cap, unit)
-        if temp_range is None:
+        # The entity works in the user's temperature scale (or the device's own
+        # unit when its range holds no whole degree of that scale).
+        unit = settable_unit(cap, self.state_manager.temperature_scale)
+        temp_range = target_temperature_range(cap, unit) if unit else None
+        if unit is None or temp_range is None:
             return
         min_temp, max_temp = temp_range
         config = build_temperature_number_config(
@@ -845,11 +850,7 @@ class HassRouter:
             return
 
         logger.info("Request platform data for %s", device)
-        try:
-            await self.state_manager.poll_device(device)
-            await self.notify_device_state(device)
-        except Exception as exc:
-            logger.exception("Error polling %s: %s", device, exc)
+        await self._post_command_state_update(device)
 
     async def handle_set_scene(self, topic_id: str, scene: str) -> None:
         """Handle a scene select command from HA."""
@@ -905,9 +906,29 @@ class HassRouter:
             )
 
     async def _post_command_state_update(self, device: Device) -> None:
-        """Poll device state and publish update after a command."""
-        await self.state_manager.poll_device(device, after_command=True)
-        await self.notify_device_state(device)
+        """Refresh *device*'s state and publish it, in the background.
+
+        Commands are dispatched one at a time, and a Platform API read may wait
+        for the device's queued read, so the refresh never holds dispatch. A
+        request arriving while the device's refresh runs makes it run once more,
+        so the published state is always read after the latest command.
+        """
+        task = self._refresh_tasks.get(device.id)
+        if task is not None and not task.done():
+            self._refresh_again.add(device.id)
+            return
+        self._refresh_tasks[device.id] = asyncio.create_task(self._refresh(device))
+
+    async def _refresh(self, device: Device) -> None:
+        while True:
+            self._refresh_again.discard(device.id)
+            try:
+                await self.state_manager.poll_device(device)
+                await self.notify_device_state(device)
+            except Exception:
+                logger.exception("Error refreshing state for %s", device)
+            if device.id not in self._refresh_again:
+                return
 
     # ------------------------------------------------------------------
     # HA status handler
@@ -929,12 +950,15 @@ class HassRouter:
             self._reregister_task = asyncio.create_task(self._reregister_after_delay())
 
     async def close(self) -> None:
-        """Cancel a pending re-registration (shutdown)."""
-        task, self._reregister_task = self._reregister_task, None
-        if task is not None and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        """Cancel a pending re-registration and state refreshes (shutdown)."""
+        tasks = [*self._refresh_tasks.values(), self._reregister_task]
+        self._refresh_tasks.clear()
+        self._reregister_task = None
+        for task in tasks:
+            if task is not None and not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
     async def _reregister_after_delay(self) -> None:
         await asyncio.sleep(HASS_REGISTER_DELAY)

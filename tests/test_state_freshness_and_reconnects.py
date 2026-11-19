@@ -94,9 +94,15 @@ async def _turn_on_after_periodic_poll(api: Any, sm: Any, router: Any) -> None:
     await router.dispatch_message(
         f"gv2mqtt/light/{REAL_TOPIC}/command", json.dumps({"state": "ON"})
     )
+    # the post-command refresh runs in the background
+    await asyncio.gather(*router._refresh_tasks.values())
 
 
-async def test_post_command_state_reflects_the_command() -> None:
+async def test_post_command_state_reflects_the_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The read after a command waits for the window instead of being skipped."""
+    monkeypatch.setattr(sm_mod, "PLATFORM_STATE_MIN_INTERVAL", 0.3)
     sm, router, mqtt, api = _rig()
     _add(sm, REAL_ID, _light_caps())
     await _turn_on_after_periodic_poll(api, sm, router)

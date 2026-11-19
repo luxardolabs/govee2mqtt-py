@@ -114,6 +114,8 @@ Burn-down tracker: this repo's LuxPM project. Never put tracker keys in commit m
 - `EnumOption.name` must default to `""` — Array segment options have no name field
 - LAN and Platform API brightness are both 0-100 (`build_brightness_command` clamps)
 - LAN replies are untrusted (any LAN host can send them): a scan reply is addressed at its UDP source, never its `ip` field; the id must be a MAC; a devStatus is coerced to clamped ints
+- Only lights take a LAN address; a known light moves only when the new address answers a unicast scan as it and the old one does not (`LanClient._handle_scan_response`)
+- Platform API state reads go through one queued read per device (`StateManager._read_platform_state`); MQTT refreshes run in the background so dispatch never waits on one
 - LAN status responses come back on port 4002, not the sender's ephemeral port
 - Kelvin/mired roundtrip has ~35K error at 6500K (integer division)
 - Assets path: checks `Path("assets")` relative to CWD first (Docker), falls back to source-relative (dev)

@@ -28,7 +28,8 @@ LAN_POLL_TIMEOUT = 3.0
 # capability to say otherwise (the quirks table's default).
 DEFAULT_COLOR_TEMP_RANGE = (2000, 9000)
 
-# The least time between two Platform API state reads of one device, in seconds.
+# The least time between the starts of two Platform API state reads of one
+# device, in seconds.
 PLATFORM_STATE_MIN_INTERVAL = 5.0
 
 
@@ -47,8 +48,12 @@ class StateManager:
         self._iot_client: IotClient | None = None
         self._undoc_api: GoveeUndocApi | None = None
         self.temperature_scale: str = temperature_scale  # "C" or "F"
-        # Event-loop time of each device's last Platform API state read
-        self._platform_read_at: dict[str, float] = {}
+        # Platform API state reads, one queue per device (see _read_platform_state)
+        self._platform_read_at: dict[
+            str, float
+        ] = {}  # loop time each last read started
+        self._pending_reads: dict[str, asyncio.Task[bool]] = {}
+        self._read_locks: dict[str, asyncio.Lock] = {}
 
     @property
     def api_client(self) -> GoveeApiClient:
@@ -162,12 +167,8 @@ class StateManager:
     # Polling
     # ------------------------------------------------------------------
 
-    async def poll_device(self, device: Device, *, after_command: bool = False) -> bool:
-        """Fetch current state — prefer LAN, then IoT, then Platform API.
-
-        A Platform API read is skipped when the device was read moments ago,
-        unless *after_command*: the state just changed, so it is always read.
-        """
+    async def poll_device(self, device: Device) -> bool:
+        """Fetch current state — prefer LAN, then IoT, then Platform API."""
         # Try LAN first (saves Platform API quota)
         if self._can_use_lan(device):
             try:
@@ -205,25 +206,48 @@ class StateManager:
         # Fall back to Platform API
         if not device.http_device_info:
             return False
-        loop = asyncio.get_running_loop()
-        last_read = self._platform_read_at.get(device.id)
-        if (
-            not after_command
-            and last_read is not None
-            and loop.time() - last_read < PLATFORM_STATE_MIN_INTERVAL
-        ):
-            # Read moments ago: the account's daily quota is shared, so a burst of
-            # refresh requests costs one state read, not one each.
-            return True
-        try:
-            state = await self._api_client.get_device_state(device.http_device_info)
+        return await self._read_platform_state(device)
+
+    async def _read_platform_state(self, device: Device) -> bool:
+        """Read *device*'s state from the Platform API through its one queued read.
+
+        Every request (periodic poll, refresh, post-command refresh) joins the
+        device's pending read, which starts once the previous read has finished
+        and at least PLATFORM_STATE_MIN_INTERVAL after it started. A burst costs
+        one read of the shared daily quota, a request is always answered by a
+        read that starts after it, and results apply in the order they were read.
+        """
+        pending = self._pending_reads.get(device.id)
+        if pending is None or pending.done():
+            pending = asyncio.create_task(self._queued_read(device))
+            self._pending_reads[device.id] = pending
+        # shield: one caller giving up does not cancel the read the others share
+        return await asyncio.shield(pending)
+
+    async def _queued_read(self, device: Device) -> bool:
+        lock = self._read_locks.setdefault(device.id, asyncio.Lock())
+        async with lock:
+            loop = asyncio.get_running_loop()
+            last_start = self._platform_read_at.get(device.id)
+            if last_start is not None:
+                wait = last_start + PLATFORM_STATE_MIN_INTERVAL - loop.time()
+                if wait > 0:
+                    await asyncio.sleep(wait)
+            # The read starts now: a later request queues the next one.
+            if self._pending_reads.get(device.id) is asyncio.current_task():
+                del self._pending_reads[device.id]
             self._platform_read_at[device.id] = loop.time()
+            info = device.http_device_info
+            if info is None:
+                return False
+            try:
+                state = await self._api_client.get_device_state(info)
+            except Exception as exc:
+                logger.warning("Failed to poll %s: %s", device, exc)
+                return False
             device.set_http_device_state(state)
             device.set_last_polled()
             return True
-        except Exception as exc:
-            logger.warning("Failed to poll %s: %s", device, exc)
-            return False
 
     async def poll_all_devices(self) -> None:
         """Poll state for all registered devices, a few at a time.

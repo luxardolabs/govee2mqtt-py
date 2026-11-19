@@ -46,6 +46,6 @@ class Coordinator:
             finally:
                 # Trigger post-control poll
                 try:
-                    await state_manager.poll_device(device, after_command=True)
+                    await state_manager.poll_device(device)
                 except Exception as exc:
                     logger.warning("Post-control poll failed for %s: %s", device, exc)

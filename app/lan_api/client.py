@@ -42,9 +42,15 @@ _STATUS_TIMEOUT = 10.0  # total deadline
 # this bound is dropped, so a flood of forged ids cannot grow memory without limit.
 _MAX_KNOWN_DEVICES = 256
 
-# A known id answering from a new address is offered to the bridge at most this
-# often, in seconds, so alternating forged replies cannot start a query each.
-_MOVE_ATTEMPT_INTERVAL = 30.0
+# A reply naming a known device from a new address is checked at most this
+# often, in seconds, per (device, sender): one sender's replies cannot use up the
+# checks another sender needs.
+_MOVE_CHECK_INTERVAL = 5.0
+_MAX_MOVE_CHECKS = 1024
+
+# How long a unicast scan waits for the address to answer, in seconds. One
+# request is sent: the address may not be a Govee device at all.
+_IDENTITY_TIMEOUT = 1.0
 
 # Post-control poll
 _POLL_INTERVAL = 0.1  # 100ms
@@ -92,8 +98,12 @@ class LanClient:
 
         # Status response multiplexing: device_ip -> Queue of LanDeviceStatus
         # Every query waiting on an IP gets each status that IP sends.
-        # Event-loop time of the last move offered to the bridge, per device id
-        self._move_attempts: dict[str, float] = {}
+        # Event-loop time of the last move check, per (device id, sender address)
+        self._move_checks: dict[tuple[str, str], float] = {}
+        # Device ids whose address is being decided (one decision at a time)
+        self._binding: set[str] = set()
+        # Unicast scans waiting on an address: ip -> queues of the ids that answered
+        self._scan_waiters: dict[str, list[asyncio.Queue[str]]] = {}
         self._status_waiters: dict[str, list[asyncio.Queue[LanDeviceStatus]]] = {}
 
     # ------------------------------------------------------------------
@@ -249,12 +259,15 @@ class LanClient:
             self._handle_status_response(payload, sender_ip)
 
     async def _handle_scan_response(self, data: dict[str, Any], sender_ip: str) -> None:
-        """Process a scan response: offer a new device, or a moved one, to the bridge.
+        """Process a scan response: bind a new device, or decide whether one moved.
 
-        A known id keeps its address. One answering from another address is offered
-        to the callback at most once per _MOVE_ATTEMPT_INTERVAL, and the callback
-        decides whether the device really moved. Only accepted devices are
-        remembered, so refused ids do not fill the bound.
+        The LAN protocol has no authentication, so an address is trusted as a
+        device only while it answers a scan as that device. A known device stays
+        at its address. A reply naming it from another address (checked at most
+        every _MOVE_CHECK_INTERVAL per sender) moves it only when the new address
+        answers a unicast scan with its id and the current address no longer
+        does. One decision per device runs at a time, and only devices the
+        bridge accepts are remembered.
         """
         lan_dev = LanDevice.from_scan_response(data, sender_ip)
         if lan_dev is None:
@@ -263,35 +276,119 @@ class LanClient:
             )
             return
 
-        previous = self._known_devices.get(lan_dev.device)
+        for queue in self._scan_waiters.get(sender_ip, []):
+            with contextlib.suppress(asyncio.QueueFull):
+                queue.put_nowait(lan_dev.device)
+
+        device_id = lan_dev.device
+        previous = self._known_devices.get(device_id)
         if previous is not None and previous.ip == lan_dev.ip:
             return
-        if previous is None and len(self._known_devices) >= _MAX_KNOWN_DEVICES:
-            logger.warning(
-                "Ignoring LAN device %s at %s: %d devices already known",
-                lan_dev.device,
-                sender_ip,
-                _MAX_KNOWN_DEVICES,
-            )
+        if device_id in self._binding:
             return
-        if previous is not None:
-            now = asyncio.get_running_loop().time()
-            last_try = self._move_attempts.get(lan_dev.device)
-            if last_try is not None and now - last_try < _MOVE_ATTEMPT_INTERVAL:
-                return
-            self._move_attempts[lan_dev.device] = now
-
-        accepted = True
-        if self._on_device_discovered:
-            try:
-                accepted = await self._on_device_discovered(lan_dev)
-            except Exception as exc:
-                logger.exception(
-                    "Error in discovery callback for %s: %s", lan_dev.device, exc
+        if previous is None:
+            if len(self._known_devices) >= _MAX_KNOWN_DEVICES:
+                logger.warning(
+                    "Ignoring LAN device %s at %s: %d devices already known",
+                    device_id,
+                    sender_ip,
+                    _MAX_KNOWN_DEVICES,
                 )
-                accepted = False
-        if accepted:
-            self._known_devices[lan_dev.device] = lan_dev
+                return
+        else:
+            if lan_dev.sku != previous.sku:
+                logger.debug(
+                    "Ignoring reply from %s claiming %s as %s (it is %s)",
+                    sender_ip,
+                    device_id,
+                    lan_dev.sku,
+                    previous.sku,
+                )
+                return
+            now = asyncio.get_running_loop().time()
+            key = (device_id, sender_ip)
+            last_check = self._move_checks.get(key)
+            if last_check is not None and now - last_check < _MOVE_CHECK_INTERVAL:
+                return
+            if len(self._move_checks) >= _MAX_MOVE_CHECKS:
+                self._move_checks = {
+                    k: t
+                    for k, t in self._move_checks.items()
+                    if now - t < _MOVE_CHECK_INTERVAL
+                }
+            self._move_checks[key] = now
+
+        self._binding.add(device_id)
+        try:
+            if previous is not None:
+                if not await self.address_answers_as(lan_dev.ip, device_id):
+                    logger.debug(
+                        "Ignoring LAN reply from %s for %s: that address does not answer as it",
+                        sender_ip,
+                        device_id,
+                    )
+                    return
+                if await self.address_answers_as(previous.ip, device_id):
+                    logger.warning(
+                        "Ignoring LAN reply from %s for %s: it still answers at %s",
+                        sender_ip,
+                        device_id,
+                        previous.ip,
+                    )
+                    return
+            accepted = True
+            if self._on_device_discovered:
+                try:
+                    accepted = await self._on_device_discovered(lan_dev)
+                except Exception as exc:
+                    logger.exception(
+                        "Error in discovery callback for %s: %s", device_id, exc
+                    )
+                    accepted = False
+            if accepted:
+                self._known_devices[device_id] = lan_dev
+                if previous is not None:
+                    logger.warning(
+                        "LAN device %s moved from %s to %s",
+                        device_id,
+                        previous.ip,
+                        lan_dev.ip,
+                    )
+        finally:
+            self._binding.discard(device_id)
+
+    async def address_answers_as(
+        self, ip: str, device_id: str, timeout: float | None = None
+    ) -> bool:
+        """Whether *ip* answers one unicast scan with *device_id* within *timeout*
+        (default _IDENTITY_TIMEOUT)."""
+        if timeout is None:
+            timeout = _IDENTITY_TIMEOUT
+        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=8)
+        self._scan_waiters.setdefault(ip, []).append(queue)
+        try:
+            if self._sender_sock is None:
+                return False
+            try:
+                self._sender_sock.sendto(build_scan_message(), (ip, SCAN_PORT))
+            except OSError as exc:
+                logger.debug("Failed to send scan to %s: %s", ip, exc)
+                return False
+            deadline = asyncio.get_running_loop().time() + timeout
+            while (remaining := deadline - asyncio.get_running_loop().time()) > 0:
+                try:
+                    answered = await asyncio.wait_for(queue.get(), timeout=remaining)
+                except TimeoutError:
+                    return False
+                if answered == device_id:
+                    return True
+            return False
+        finally:
+            waiters = self._scan_waiters.get(ip, [])
+            if queue in waiters:
+                waiters.remove(queue)
+            if not waiters:
+                self._scan_waiters.pop(ip, None)
 
     def _handle_status_response(self, data: dict[str, Any], sender_ip: str) -> None:
         """Deliver a devStatus to the waiter for this IP, if one is waiting."""

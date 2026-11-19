@@ -278,7 +278,7 @@ async def handle_power(request: web.Request) -> web.Response:
     hass_router: HassRouter = request.app[ROUTER_KEY]
     on = action == "on"
     await sm.device_power_on(device, on)
-    await sm.poll_device(device, after_command=True)
+    await sm.poll_device(device)
     await hass_router.notify_device_state(device)
     return web.json_response(device_to_json(device))
 
@@ -295,7 +295,7 @@ async def handle_brightness(request: web.Request) -> web.Response:
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_brightness(device, level)
-    await sm.poll_device(device, after_command=True)
+    await sm.poll_device(device)
     await hass_router.notify_device_state(device)
     return web.json_response(device_to_json(device))
 
@@ -312,7 +312,7 @@ async def handle_colortemp(request: web.Request) -> web.Response:
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_color_temperature(device, kelvin)
-    await sm.poll_device(device, after_command=True)
+    await sm.poll_device(device)
     await hass_router.notify_device_state(device)
     return web.json_response(device_to_json(device))
 
@@ -328,7 +328,7 @@ async def handle_color(request: web.Request) -> web.Response:
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_color_rgb(device, r, g, b)
-    await sm.poll_device(device, after_command=True)
+    await sm.poll_device(device)
     await hass_router.notify_device_state(device)
     return web.json_response(device_to_json(device))
 
@@ -340,7 +340,7 @@ async def handle_scene(request: web.Request) -> web.Response:
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
     await sm.device_set_scene(device, scene)
-    await sm.poll_device(device, after_command=True)
+    await sm.poll_device(device)
     await hass_router.notify_device_state(device)
     return web.json_response(device_to_json(device))
 

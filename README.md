@@ -93,6 +93,10 @@ The web UI has no login, so it refuses requests that another web page could make
 
 Every response carries a Content-Security-Policy that allows script and styles only from the bridge and refuses framing, so another site cannot load the dashboard in a frame. Device names and addresses come from the Govee cloud and from LAN replies any host can send; the page always shows them as text.
 
+## LAN Control
+
+Govee's LAN API has no authentication, so the bridge treats every LAN reply as a claim to check. Only lights use LAN control: any other device the account lists (heaters, humidifiers, appliances) is always controlled through the cloud. A light's LAN address is the one that answers a direct scan with that light's id. When a reply names a known light from a new address, the bridge asks both addresses again, and the light moves only when the new address answers as it and the old one no longer does. A host on your LAN that answers scans as one of your lights while that light is unplugged can still take its LAN control; it could already switch your LAN lights directly.
+
 ## LAN Scanning
 
 A standalone LAN scanner is included for discovering Govee devices on your network. It has no dependencies; run it in the same Python 3.14 image the service uses (host networking so the UDP broadcast reaches your LAN):
