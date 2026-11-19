@@ -30,6 +30,10 @@ logger = logging.getLogger("govee2mqtt")
 
 POLL_INTERVAL = 30  # seconds
 
+# LAN devices the Platform API does not list are polled over LAN only. This bounds
+# how many a LAN host can add by answering scans with made-up ids.
+MAX_LAN_ONLY_DEVICES = 32
+
 
 async def periodic_state_poll(state_manager: StateManager, router: HassRouter) -> None:
     """Periodically poll device state (LAN-first for LAN devices)."""
@@ -80,9 +84,36 @@ async def start_lan_client(
 
     async def on_device_discovered(lan_dev: LanDevice) -> None:
         device = state_manager.get_device_by_id(lan_dev.device)
+        if device is None and state_manager.topic_id_taken(lan_dev.device):
+            # Another device already owns this id's MQTT topics: commands and state
+            # for it must not be shared with a LAN reply.
+            logger.warning(
+                "Ignoring LAN device %s at %s: its topic id belongs to another device",
+                lan_dev.device,
+                lan_dev.ip,
+            )
+            return
         if device is None:
-            # Device not yet in registry — create it from LAN info
+            if state_manager.lan_only_device_count() >= MAX_LAN_ONLY_DEVICES:
+                logger.warning(
+                    "Ignoring LAN device %s at %s: %d devices the account does not list are already known",
+                    lan_dev.device,
+                    lan_dev.ip,
+                    MAX_LAN_ONLY_DEVICES,
+                )
+                return
+            # A LAN device the account does not list: create it from LAN info
             device = state_manager.get_or_create_device(lan_dev.sku, lan_dev.device)
+        elif device.http_device_info is not None and lan_dev.sku != device.sku:
+            # The account knows this id as another model: the reply is not that device.
+            logger.warning(
+                "Ignoring LAN reply from %s claiming %s as %s (the account lists it as %s)",
+                lan_dev.ip,
+                lan_dev.device,
+                lan_dev.sku,
+                device.sku,
+            )
+            return
         device.set_lan_device(lan_dev)
         logger.info("LAN discovered: %s at %s", device, lan_dev.ip)
 

@@ -17,6 +17,20 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# How many device polls run at once in poll_all_devices.
+POLL_CONCURRENCY = 8
+
+# How long a periodic poll waits for a LAN device's status before falling back
+# (a device on the LAN answers within a fraction of a second).
+LAN_POLL_TIMEOUT = 3.0
+
+# The colour-temperature range for a device with no quirk and no Platform API
+# capability to say otherwise (the quirks table's default).
+DEFAULT_COLOR_TEMP_RANGE = (2000, 9000)
+
+# The least time between two Platform API state reads of one device, in seconds.
+PLATFORM_STATE_MIN_INTERVAL = 5.0
+
 
 class StateManager:
     """Central registry of devices and the control interface."""
@@ -33,6 +47,8 @@ class StateManager:
         self._iot_client: IotClient | None = None
         self._undoc_api: GoveeUndocApi | None = None
         self.temperature_scale: str = temperature_scale  # "C" or "F"
+        # Event-loop time of each device's last Platform API state read
+        self._platform_read_at: dict[str, float] = {}
 
     @property
     def api_client(self) -> GoveeApiClient:
@@ -153,7 +169,9 @@ class StateManager:
             try:
                 assert device.lan_device is not None
                 assert self._lan_client is not None
-                status = await self._lan_client.query_status(device.lan_device)
+                status = await self._lan_client.query_status(
+                    device.lan_device, timeout=LAN_POLL_TIMEOUT
+                )
                 if status is not None:
                     device.set_lan_device_status(status)
                     device.set_last_polled()
@@ -183,6 +201,13 @@ class StateManager:
         # Fall back to Platform API
         if not device.http_device_info:
             return False
+        loop_now = asyncio.get_running_loop().time()
+        last_read = self._platform_read_at.get(device.id)
+        if last_read is not None and loop_now - last_read < PLATFORM_STATE_MIN_INTERVAL:
+            # Read moments ago: the account's daily quota is shared, so a burst of
+            # refresh requests (or commands) costs one state read, not one each.
+            return True
+        self._platform_read_at[device.id] = loop_now
         try:
             state = await self._api_client.get_device_state(device.http_device_info)
             device.set_http_device_state(state)
@@ -193,11 +218,37 @@ class StateManager:
             return False
 
     async def poll_all_devices(self) -> None:
-        """Poll state for all registered devices."""
-        for device in self.all_devices():
-            if device.http_device_info is None and not device.has_lan:
-                continue
-            await self.poll_device(device)
+        """Poll state for all registered devices, a few at a time.
+
+        A LAN device that does not answer holds its poll for the LAN timeout, so
+        polls run concurrently (bounded by POLL_CONCURRENCY) and one silent device
+        does not hold back every other device's state.
+        """
+        gate = asyncio.Semaphore(POLL_CONCURRENCY)
+
+        async def poll_one(device: Device) -> None:
+            async with gate:
+                await self.poll_device(device)
+
+        await asyncio.gather(
+            *(
+                poll_one(device)
+                for device in self.all_devices()
+                if device.http_device_info is not None or device.has_lan
+            )
+        )
+
+    def topic_id_taken(self, device_id: str) -> bool:
+        """Whether another device already answers to *device_id*'s MQTT topic id."""
+        topic_id = device_id.replace(":", "").replace(" ", "")
+        return any(
+            d.id != device_id and d.topic_safe_id() == topic_id
+            for d in self._devices.values()
+        )
+
+    def lan_only_device_count(self) -> int:
+        """Devices known only from LAN replies (the account does not list them)."""
+        return sum(1 for d in self._devices.values() if d.http_device_info is None)
 
     # ------------------------------------------------------------------
     # Control methods — LAN first, Platform API fallback
@@ -286,6 +337,7 @@ class StateManager:
     async def device_set_color_rgb(
         self, device: Device, r: int, g: int, b: int
     ) -> None:
+        r, g, b = (max(0, min(255, c)) for c in (r, g, b))
         lock = self._get_lock(device.id)
         async with lock:
             if self._can_use_lan(device):
@@ -325,6 +377,8 @@ class StateManager:
             device.set_active_scene(None)
 
     async def device_set_color_temperature(self, device: Device, kelvin: int) -> None:
+        low, high = device.get_color_temperature_range() or DEFAULT_COLOR_TEMP_RANGE
+        kelvin = max(low, min(high, kelvin))
         lock = self._get_lock(device.id)
         async with lock:
             if self._can_use_lan(device):
@@ -408,18 +462,19 @@ class StateManager:
             device.humidifier_work_mode = work_mode
 
     async def device_set_target_temperature(
-        self, device: Device, instance: str, value: int
+        self, device: Device, instance: str, value: int, unit: str
     ) -> None:
-        """Set target temperature."""
+        """Set target temperature, *value* in *unit* ("C" or "F")."""
         lock = self._get_lock(device.id)
         async with lock:
             info = self._get_http_info(device)
-            await self._api_client.set_target_temperature(info, instance, value)
+            await self._api_client.set_target_temperature(info, instance, value, unit)
 
     async def device_set_segment_rgb(
         self, device: Device, segment: int, r: int, g: int, b: int
     ) -> None:
         """Set segment RGB color (Platform API only)."""
+        r, g, b = (max(0, min(255, c)) for c in (r, g, b))
         lock = self._get_lock(device.id)
         async with lock:
             info = self._get_http_info(device)

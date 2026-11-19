@@ -113,7 +113,10 @@ class GoveeUndocApi:
         resp.raise_for_status()
         data = resp.json()
 
-        devices_raw = data.get("devices", [])
+        devices_raw = data.get("devices") if isinstance(data, dict) else None
+        if not isinstance(devices_raw, list):
+            logger.warning("Undocumented API device list has no devices array")
+            devices_raw = []
         devices: list[UndocDeviceEntry] = []
         for entry in devices_raw:
             try:

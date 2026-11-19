@@ -1,0 +1,31 @@
+/* Dashboard styles beyond Tailwind's utilities (tailwind.css). */
+body { background: #0f1117; }
+
+/* Toggle */
+.toggle { width: 44px; height: 24px; border-radius: 12px; position: relative; cursor: pointer; transition: all 0.25s ease; background: #374151; }
+.toggle.on { background: #6366f1; box-shadow: 0 0 12px rgba(99,102,241,0.4); }
+.toggle .knob { width: 18px; height: 18px; border-radius: 50%; background: white; position: absolute; top: 3px; left: 3px; transition: transform 0.25s ease; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+.toggle.on .knob { transform: translateX(20px); }
+
+/* Color swatch */
+.color-swatch { width: 32px; height: 32px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.1); cursor: pointer; position: relative; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
+.color-swatch:hover { border-color: rgba(255,255,255,0.3); box-shadow: 0 0 8px rgba(255,255,255,0.1); }
+.color-swatch input[type="color"] { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); cursor: pointer; border: none; background: none; }
+
+/* Range slider */
+input[type="range"] { -webkit-appearance: none; appearance: none; height: 6px; border-radius: 3px; background: #374151; outline: none; }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #6366f1; cursor: pointer; box-shadow: 0 0 6px rgba(99,102,241,0.4); }
+input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #6366f1; cursor: pointer; border: none; box-shadow: 0 0 6px rgba(99,102,241,0.4); }
+
+/* Row states */
+.device-row { transition: opacity 0.3s ease, background-color 0.15s ease; }
+.device-row.off { opacity: 0.45; }
+.device-row:hover { background: rgba(99,102,241,0.04); }
+
+/* Pulse for status dot */
+@keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0.4); } 50% { box-shadow: 0 0 0 4px rgba(34,197,94,0); } }
+.status-pulse { animation: pulse-glow 2s ease-in-out infinite; }
+
+/* Scene select */
+.scene-select { background: #1a1d23; border: 1px solid #374151; color: #d1d5db; font-size: 12px; padding: 4px 8px; border-radius: 6px; max-width: 130px; cursor: pointer; transition: border-color 0.2s; }
+.scene-select:hover, .scene-select:focus { border-color: #6366f1; outline: none; }

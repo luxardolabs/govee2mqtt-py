@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from app.device.device import Device
@@ -52,7 +53,7 @@ from app.hass.switch import (
 from app.hass.temperature import (
     build_temperature_number_config,
     build_temperature_state_payload,
-    parse_temperature_constraints,
+    target_temperature_range,
 )
 from app.hass.work_mode import ParsedWorkMode
 from app.platform_api.models import (
@@ -65,6 +66,9 @@ from app.service.state_manager import StateManager
 logger = logging.getLogger(__name__)
 
 HASS_REGISTER_DELAY = 15  # seconds
+
+# A capability instance becomes one MQTT topic level.
+_TOPIC_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 # Capability kinds that represent toggles (switch entities)
 _TOGGLE_KINDS = {DeviceCapabilityKind.TOGGLE, DeviceCapabilityKind.ON_OFF}
@@ -104,6 +108,8 @@ class HassRouter:
         self._humidity_ranges: dict[str, tuple[int | None, int | None]] = {}
         # Track temperature instances per device
         self._temperature_info: dict[str, list[dict[str, Any]]] = {}
+        # The pending re-registration after HA comes online (one at a time)
+        self._reregister_task: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------------
     # Registration
@@ -112,12 +118,9 @@ class HassRouter:
     async def register_with_hass(self) -> None:
         """Publish discovery configs, mark online, and publish initial state."""
         devices = self.state_manager.all_devices()
-        light_devices = [
-            d
-            for d in devices
-            if d.device_type() == DeviceType.LIGHT and d.http_device_info
-        ]
+        # Only devices the account lists are registered; LAN-only devices are not.
         api_devices = [d for d in devices if d.http_device_info]
+        light_devices = [d for d in api_devices if d.device_type() == DeviceType.LIGHT]
 
         logger.info(
             "Registering %d light entities with Home Assistant", len(light_devices)
@@ -125,122 +128,17 @@ class HassRouter:
 
         # --- Light entities ---
         for device in light_devices:
-            effects = await get_effect_list(device, self.state_manager.api_client)
-            self._effect_lists[device.id] = effects
-
-            config = build_light_discovery_config(device, effects)
-            topic_id = device.topic_safe_id()
-            disco_topic = f"{self.disco_prefix}/light/gv2mqtt-{topic_id}/config"
-            await self.mqtt.publish_json(disco_topic, config, retain=True)
-
-            # --- Segment entities ---
-            seg_range = get_segment_range(device)
-            if seg_range is not None:
-                for seg_num in seg_range:
-                    seg_config = build_segment_light_discovery_config(device, seg_num)
-                    seg_disco = (
-                        f"{self.disco_prefix}/light/{seg_config['unique_id']}/config"
-                    )
-                    await self.mqtt.publish_json(seg_disco, seg_config, retain=True)
-                logger.info(
-                    "Registered %d segment entities for %s",
-                    len(seg_range),
-                    device,
-                )
-
-            await asyncio.sleep(0.1)
+            try:
+                await self._register_light_device(device)
+            except Exception:
+                logger.exception("Could not register light entities for %s", device)
 
         # --- Additional entities for all API-known devices ---
         for device in api_devices:
-            topic_id = device.topic_safe_id()
-            regs: dict[str, list[str]] = {
-                "switch": [],
-                "sensor": [],
-                "button": [],
-                "select": [],
-                "number": [],
-                "humidifier": [],
-                "temperature": [],
-                "segment": [],
-            }
-
-            # Status sensor (always)
-            sensor_config = build_status_sensor_config(device)
-            disco_topic = (
-                f"{self.disco_prefix}/sensor/{sensor_config['unique_id']}/config"
-            )
-            await self.mqtt.publish_json(disco_topic, sensor_config, retain=True)
-            regs["sensor"].append("status")
-
-            # Request Platform Data button (always)
-            button_config = build_request_data_button_config(device)
-            disco_topic = (
-                f"{self.disco_prefix}/button/{button_config['unique_id']}/config"
-            )
-            await self.mqtt.publish_json(disco_topic, button_config, retain=True)
-            regs["button"].append("request-platform-data")
-
-            # Switch entities for Toggle/OnOff capabilities (skip light-handled ones)
-            if device.http_device_info:
-                for cap in device.http_device_info.capabilities:
-                    if (
-                        cap.kind in _TOGGLE_KINDS
-                        and cap.instance not in _LIGHT_HANDLED_INSTANCES
-                    ):
-                        sw_config = build_switch_discovery_config(device, cap.instance)
-                        disco_topic = f"{self.disco_prefix}/switch/{sw_config['unique_id']}/config"
-                        await self.mqtt.publish_json(
-                            disco_topic, sw_config, retain=True
-                        )
-                        regs["switch"].append(cap.instance)
-
-                    # Property sensors (temperature, humidity, etc)
-                    if cap.kind == DeviceCapabilityKind.PROPERTY:
-                        temp_scale = self.state_manager.temperature_scale
-                        prop_config = build_property_sensor_config(
-                            device,
-                            cap.instance,
-                            temp_scale,
-                        )
-                        disco_topic = f"{self.disco_prefix}/sensor/{prop_config['unique_id']}/config"
-                        await self.mqtt.publish_json(
-                            disco_topic, prop_config, retain=True
-                        )
-                        regs["sensor"].append(cap.instance)
-
-                    # Work mode number entities
-                    if cap.kind == DeviceCapabilityKind.WORK_MODE:
-                        await self._register_work_mode_entities(device, cap, regs)
-
-                    # Temperature setting entities
-                    if cap.kind == DeviceCapabilityKind.TEMPERATURE_SETTING:
-                        await self._register_temperature_entities(device, cap, regs)
-
-                # Track segment registration
-                seg_range = get_segment_range(device)
-                if seg_range is not None:
-                    for seg_num in seg_range:
-                        regs["segment"].append(str(seg_num))
-
-            # Scene select for non-light devices with scenes
-            if device.device_type() != DeviceType.LIGHT:
-                scenes = await get_effect_list(device, self.state_manager.api_client)
-                # Only create if there are actual scenes (not just the empty string)
-                real_scenes = [s for s in scenes if s]
-                if real_scenes:
-                    select_config = build_scene_select_config(device, scenes)
-                    disco_topic = f"{self.disco_prefix}/select/{select_config['unique_id']}/config"
-                    await self.mqtt.publish_json(
-                        disco_topic, select_config, retain=True
-                    )
-                    regs["select"].append("scene")
-
-            # Humidifier entity for humidifier/dehumidifier device types
-            if device.device_type() in _HUMIDIFIER_DEVICE_TYPES:
-                await self._register_humidifier_entity(device, regs)
-
-            self._registrations[device.id] = regs
-            await asyncio.sleep(0.1)
+            try:
+                await self._register_device_entities(device)
+            except Exception:
+                logger.exception("Could not register entities for %s", device)
 
         # Let HA settle
         total_entities = len(light_devices) + len(api_devices)
@@ -266,6 +164,129 @@ class HassRouter:
             await self._publish_extra_entity_states(device)
 
         logger.info("Registration complete")
+
+    async def _register_light_device(self, device: Device) -> None:
+        """Publish one light's discovery configs (the light and its segments)."""
+        effects = await get_effect_list(device, self.state_manager.api_client)
+        self._effect_lists[device.id] = effects
+
+        config = build_light_discovery_config(device, effects)
+        topic_id = device.topic_safe_id()
+        disco_topic = f"{self.disco_prefix}/light/gv2mqtt-{topic_id}/config"
+        await self.mqtt.publish_json(disco_topic, config, retain=True)
+
+        # --- Segment entities ---
+        seg_range = get_segment_range(device)
+        if seg_range is not None:
+            for seg_num in seg_range:
+                seg_config = build_segment_light_discovery_config(device, seg_num)
+                seg_disco = (
+                    f"{self.disco_prefix}/light/{seg_config['unique_id']}/config"
+                )
+                await self.mqtt.publish_json(seg_disco, seg_config, retain=True)
+            logger.info(
+                "Registered %d segment entities for %s",
+                len(seg_range),
+                device,
+            )
+
+        await asyncio.sleep(0.1)
+
+    async def _register_device_entities(self, device: Device) -> None:
+        """Publish one device's non-light entity configs and record them."""
+        regs: dict[str, list[str]] = {
+            "switch": [],
+            "sensor": [],
+            "button": [],
+            "select": [],
+            "number": [],
+            "humidifier": [],
+            "temperature": [],
+            "segment": [],
+        }
+
+        # Status sensor (always)
+        sensor_config = build_status_sensor_config(device)
+        disco_topic = f"{self.disco_prefix}/sensor/{sensor_config['unique_id']}/config"
+        await self.mqtt.publish_json(disco_topic, sensor_config, retain=True)
+        regs["sensor"].append("status")
+
+        # Request Platform Data button (always)
+        button_config = build_request_data_button_config(device)
+        disco_topic = f"{self.disco_prefix}/button/{button_config['unique_id']}/config"
+        await self.mqtt.publish_json(disco_topic, button_config, retain=True)
+        regs["button"].append("request-platform-data")
+
+        # Switch entities for Toggle/OnOff capabilities (skip light-handled ones)
+        if device.http_device_info:
+            for cap in device.http_device_info.capabilities:
+                if not _TOPIC_SEGMENT_RE.match(cap.instance):
+                    # The instance names a topic level; one holding an MQTT
+                    # wildcard or separator cannot be published or routed back.
+                    logger.warning(
+                        "Skipping capability %r of %s: not usable in an MQTT topic",
+                        cap.instance,
+                        device,
+                    )
+                    continue
+                if (
+                    cap.kind in _TOGGLE_KINDS
+                    and cap.instance not in _LIGHT_HANDLED_INSTANCES
+                ):
+                    sw_config = build_switch_discovery_config(device, cap.instance)
+                    disco_topic = (
+                        f"{self.disco_prefix}/switch/{sw_config['unique_id']}/config"
+                    )
+                    await self.mqtt.publish_json(disco_topic, sw_config, retain=True)
+                    regs["switch"].append(cap.instance)
+
+                # Property sensors (temperature, humidity, etc)
+                if cap.kind == DeviceCapabilityKind.PROPERTY:
+                    temp_scale = self.state_manager.temperature_scale
+                    prop_config = build_property_sensor_config(
+                        device,
+                        cap.instance,
+                        temp_scale,
+                    )
+                    disco_topic = (
+                        f"{self.disco_prefix}/sensor/{prop_config['unique_id']}/config"
+                    )
+                    await self.mqtt.publish_json(disco_topic, prop_config, retain=True)
+                    regs["sensor"].append(cap.instance)
+
+                # Work mode number entities
+                if cap.kind == DeviceCapabilityKind.WORK_MODE:
+                    await self._register_work_mode_entities(device, cap, regs)
+
+                # Temperature setting entities
+                if cap.kind == DeviceCapabilityKind.TEMPERATURE_SETTING:
+                    await self._register_temperature_entities(device, cap, regs)
+
+            # Track segment registration
+            seg_range = get_segment_range(device)
+            if seg_range is not None:
+                for seg_num in seg_range:
+                    regs["segment"].append(str(seg_num))
+
+        # Scene select for non-light devices with scenes
+        if device.device_type() != DeviceType.LIGHT:
+            scenes = await get_effect_list(device, self.state_manager.api_client)
+            # Only create if there are actual scenes (not just the empty string)
+            real_scenes = [s for s in scenes if s]
+            if real_scenes:
+                select_config = build_scene_select_config(device, scenes)
+                disco_topic = (
+                    f"{self.disco_prefix}/select/{select_config['unique_id']}/config"
+                )
+                await self.mqtt.publish_json(disco_topic, select_config, retain=True)
+                regs["select"].append("scene")
+
+        # Humidifier entity for humidifier/dehumidifier device types
+        if device.device_type() in _HUMIDIFIER_DEVICE_TYPES:
+            await self._register_humidifier_entity(device, regs)
+
+        self._registrations[device.id] = regs
+        await asyncio.sleep(0.1)
 
     async def _register_work_mode_entities(
         self, device: Device, cap: DeviceCapability, regs: dict[str, list[str]]
@@ -346,13 +367,13 @@ class HassRouter:
         self, device: Device, cap: DeviceCapability, regs: dict[str, list[str]]
     ) -> None:
         """Register temperature number entities for TEMPERATURE_SETTING capabilities."""
-        constraints = parse_temperature_constraints(cap)
-        if constraints is None:
-            return
-
-        min_temp, max_temp, _device_unit = constraints
-        # Use the user-configured temperature scale preference
+        # The entity works in the user's temperature scale, so its range is
+        # converted from the device's unit into that scale.
         unit = self.state_manager.temperature_scale
+        temp_range = target_temperature_range(cap, unit)
+        if temp_range is None:
+            return
+        min_temp, max_temp = temp_range
         config = build_temperature_number_config(
             device,
             cap.instance,
@@ -660,9 +681,24 @@ class HassRouter:
 
         try:
             value = int(float(payload))
-        except ValueError, TypeError:
-            logger.exception("Invalid number payload: %s", payload)
+        except ValueError, TypeError, OverflowError:
+            logger.warning("Invalid number payload: %s", payload)
             return
+
+        # The work mode comes from the topic: send only one the device declares,
+        # with the value kept inside that mode's range.
+        cap = device.get_capability_by_instance("workMode")
+        mode = (
+            ParsedWorkMode.from_capability(cap).mode_for_value(work_mode)
+            if cap
+            else None
+        )
+        if mode is None:
+            logger.warning("%s has no work mode %d", device, work_mode)
+            return
+        value_range = mode.contiguous_value_range()
+        if value_range is not None:
+            value = max(value_range[0], min(value_range[1], value))
 
         logger.info(
             "Number command for %s: mode=%s wm=%d value=%d",
@@ -691,8 +727,8 @@ class HassRouter:
 
         try:
             percent = int(float(payload))
-        except ValueError, TypeError:
-            logger.exception("Invalid humidity payload: %s", payload)
+        except ValueError, TypeError, OverflowError:
+            logger.warning("Invalid humidity payload: %s", payload)
             return
 
         logger.info("Humidifier set target for %s: %d%%", device, percent)
@@ -761,9 +797,18 @@ class HassRouter:
 
         try:
             value = int(float(payload))
-        except ValueError, TypeError:
-            logger.exception("Invalid temperature payload: %s", payload)
+        except ValueError, TypeError, OverflowError:
+            logger.warning("Invalid temperature payload: %s", payload)
             return
+
+        if unit not in ("C", "F"):
+            unit = self.state_manager.temperature_scale
+        cap = device.get_capability_by_instance(instance)
+        temp_range = target_temperature_range(cap, unit) if cap else None
+        if temp_range is None:
+            logger.warning("%s has no settable temperature %r", device, instance)
+            return
+        value = max(temp_range[0], min(temp_range[1], value))
 
         logger.info(
             "Temperature command for %s: instance=%s value=%d%s",
@@ -778,6 +823,7 @@ class HassRouter:
                 device,
                 instance,
                 value,
+                unit,
             )
             await self.mqtt.publish(
                 f"gv2mqtt/{topic_id}/advise-set-temperature", str(value)
@@ -874,8 +920,19 @@ class HassRouter:
                 "HA came online, waiting %ds before re-registering",
                 HASS_REGISTER_DELAY,
             )
-            await asyncio.sleep(HASS_REGISTER_DELAY)
+            # Re-register in the background so command dispatch is not held for
+            # the delay. A later "online" replaces a pending one, so a burst of
+            # them registers once.
+            if self._reregister_task is not None and not self._reregister_task.done():
+                self._reregister_task.cancel()
+            self._reregister_task = asyncio.create_task(self._reregister_after_delay())
+
+    async def _reregister_after_delay(self) -> None:
+        await asyncio.sleep(HASS_REGISTER_DELAY)
+        try:
             await self.register_with_hass()
+        except Exception:
+            logger.exception("Re-registration with Home Assistant failed")
 
     # ------------------------------------------------------------------
     # Message dispatch

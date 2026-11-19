@@ -389,13 +389,21 @@ class GoveeApiClient:
         return await self.control_device(device, cap, percent)
 
     async def set_target_temperature(
-        self, device: HttpDeviceInfo, instance: str, value: int
+        self, device: HttpDeviceInfo, instance: str, value: int, unit: str
     ) -> dict[str, Any]:
-        """Set target temperature for a TEMPERATURE_SETTING capability."""
+        """Set target temperature for a TEMPERATURE_SETTING capability.
+
+        The capability is a STRUCT whose required fields are the temperature and
+        its unit, so the value is sent as that struct, *value* in *unit* ("C" or "F").
+        """
         cap = device.capability_by_instance(instance)
         if not cap:
             raise ValueError(f"Device has no {instance} capability")
-        return await self.control_device(device, cap, value)
+        struct = {
+            "temperature": value,
+            "unit": "Fahrenheit" if unit == "F" else "Celsius",
+        }
+        return await self.control_device(device, cap, struct)
 
     async def set_segment_rgb(
         self, device: HttpDeviceInfo, segment: int, r: int, g: int, b: int

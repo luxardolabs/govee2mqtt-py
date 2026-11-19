@@ -38,6 +38,10 @@ _MAX_BACKOFF = 60.0
 _STATUS_RETRY_INTERVAL = 0.35  # 350ms between retries
 _STATUS_TIMEOUT = 10.0  # total deadline
 
+# Distinct device ids remembered from scan replies. A reply from a new id past
+# this bound is dropped, so a flood of forged ids cannot grow memory without limit.
+_MAX_KNOWN_DEVICES = 256
+
 # Post-control poll
 _POLL_INTERVAL = 0.1  # 100ms
 _POLL_TIMEOUT = 5.0
@@ -237,15 +241,39 @@ class LanClient:
             self._handle_status_response(payload, sender_ip)
 
     async def _handle_scan_response(self, data: dict[str, Any], sender_ip: str) -> None:
-        """Process a scan response — register device and notify callback."""
+        """Process a scan response: register the device and notify the callback.
+
+        The callback runs for a new id, and again when a known id answers from a
+        different address, so a device that moved (or a forged reply that raced
+        it) is corrected by the device's next reply.
+        """
         lan_dev = LanDevice.from_scan_response(data, sender_ip)
-        if not lan_dev.device:
+        if lan_dev is None:
+            logger.debug(
+                "Ignoring scan reply from %s that is not a Govee device", sender_ip
+            )
             return
 
-        is_new = lan_dev.device not in self._known_devices
+        previous = self._known_devices.get(lan_dev.device)
+        if previous is None and len(self._known_devices) >= _MAX_KNOWN_DEVICES:
+            logger.warning(
+                "Ignoring LAN device %s at %s: %d devices already known",
+                lan_dev.device,
+                sender_ip,
+                _MAX_KNOWN_DEVICES,
+            )
+            return
+        if previous is not None and previous.ip != lan_dev.ip:
+            logger.warning(
+                "LAN device %s now answers from %s (was %s)",
+                lan_dev.device,
+                lan_dev.ip,
+                previous.ip,
+            )
         self._known_devices[lan_dev.device] = lan_dev
 
-        if is_new and self._on_device_discovered:
+        changed = previous is None or previous.ip != lan_dev.ip
+        if changed and self._on_device_discovered:
             try:
                 await self._on_device_discovered(lan_dev)
             except Exception as exc:
@@ -254,12 +282,17 @@ class LanClient:
                 )
 
     def _handle_status_response(self, data: dict[str, Any], sender_ip: str) -> None:
-        """Parse devStatus and deliver to any waiter for this IP."""
-        status = LanDeviceStatus.from_status_response(data)
+        """Deliver a devStatus to the waiter for this IP, if one is waiting."""
         queue = self._status_waiters.get(sender_ip)
-        if queue is not None:
-            with contextlib.suppress(asyncio.QueueFull):
-                queue.put_nowait(status)
+        if queue is None:
+            return
+        try:
+            status = LanDeviceStatus.from_status_response(data)
+        except ValueError as exc:
+            logger.debug("Ignoring malformed devStatus from %s: %s", sender_ip, exc)
+            return
+        with contextlib.suppress(asyncio.QueueFull):
+            queue.put_nowait(status)
 
     # ------------------------------------------------------------------
     # Control commands — fire-and-forget UDP to device:4003

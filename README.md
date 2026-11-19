@@ -10,7 +10,7 @@ This is a Python port of [govee2mqtt](https://github.com/wez/govee2mqtt) by Wez 
 - **LAN API** — UDP multicast discovery and control for supported devices (faster, no cloud dependency)
 - **IoT Push State** — Real-time state updates via Govee's AWS IoT MQTT endpoint (optional, replaces polling)
 - **LAN-first control cascade** — Commands go to LAN first, fall back to Platform API automatically
-- **Web UI** — Dark-mode Tailwind dashboard on port 8056 for browser-based device control
+- **Web UI** — Dark-mode dashboard on port 8056 for browser-based device control, served entirely by the bridge (no outside scripts or styles)
 - **Full HA entity support** — Lights, switches, sensors, buttons, selects, numbers, humidifiers, temperature controls
 
 ## How It Works
@@ -42,7 +42,7 @@ The container runs with `network_mode: host` so LAN discovery can reach devices 
 
 ## Configuration
 
-All settings are configured via environment variables or a `.env` file. Docker secrets are supported via the `_FILE` suffix on any variable (e.g. `GOVEE_API_KEY_FILE=/run/secrets/govee_api_key`).
+All settings are configured via environment variables or a `.env` file. Docker secrets are supported via the `_FILE` suffix on any variable (e.g. `GOVEE_API_KEY_FILE=/run/secrets/govee_api_key`). When a `_FILE` variable is set, that file is the value: if it cannot be read, the bridge stops with an error naming the variable instead of falling back to the plain variable.
 
 | Variable                     | Required | Default         | Description                                                                                                             |
 | ---------------------------- | -------- | --------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -90,6 +90,8 @@ The built-in web dashboard is available at `http://<host>:8056`. It provides:
 - Auto-refreshes every 5 seconds
 
 The web UI has no login, so it refuses requests that another web page could make on your behalf. Device-changing calls are `POST` with a JSON body (`curl -X POST -H 'Content-Type: application/json' -d '{}' http://<host>:8056/api/device/<id>/power/on`), and a request whose `Host` is an unknown name is refused. That stops a malicious page using DNS rebinding to reach the UI. If you open the UI by a host name other than this machine's (for example a DNS alias), add it to `GOVEE_HTTP_ALLOWED_HOSTS`. Behind a reverse proxy, forward the browser's `Host` with its port (nginx: `proxy_set_header Host $http_host;`, not `$host`, which drops the port) and list the name you browse the proxy by. A proxy that rewrites `Host` to `127.0.0.1` hides that name, and a rebinding page reaching the proxy can then read the device list.
+
+Every response carries a Content-Security-Policy that allows script and styles only from the bridge and refuses framing, so another site cannot load the dashboard in a frame. Device names and addresses come from the Govee cloud and from LAN replies any host can send; the page always shows them as text.
 
 ## LAN Scanning
 

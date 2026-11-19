@@ -11,12 +11,19 @@ load_dotenv()
 
 
 def _get_config(name: str, default: str | None = None) -> str | None:
-    """Get a config value, checking for _FILE suffix (Docker secrets) first."""
+    """Get a config value, checking for _FILE suffix (Docker secrets) first.
+
+    When ``{name}_FILE`` is set, that file is the value: a file that cannot be
+    read is a configuration error, never a fallback to ``{name}`` or the default.
+    """
     file_var = os.environ.get(f"{name}_FILE")
     if file_var:
-        path = Path(file_var)
-        if path.is_file():
-            return path.read_text().strip()
+        try:
+            return Path(file_var).read_text().strip()
+        except OSError as exc:
+            raise RuntimeError(
+                f"{name}_FILE is set but {file_var} cannot be read: {exc.strerror}"
+            ) from exc
     return os.environ.get(name, default)
 
 

@@ -7,6 +7,7 @@ import base64
 import contextlib
 import json
 import logging
+import os
 import ssl
 import time
 import uuid
@@ -16,6 +17,7 @@ from typing import Any
 
 import aiomqtt
 import httpx
+from cryptography import x509
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
     NoEncryption,
@@ -33,6 +35,10 @@ AMAZON_ROOT_CA_URL = "https://www.amazontrust.com/repository/AmazonRootCA1.pem"
 _QUIRK_POWER_SKUS = {"H5080", "H5083"}
 _QUIRK_POWER_ON = 17
 _QUIRK_POWER_OFF = 16
+
+# Reconnect backoff after the IoT connection drops, in seconds
+_RECONNECT_INITIAL = 1.0
+_RECONNECT_MAX = 60.0
 
 
 def _ms_timestamp() -> str:
@@ -57,22 +63,47 @@ def _build_iot_message(
     return json.dumps({"msg": msg})
 
 
+def _is_valid_pem_certificate(path: Path) -> bool:
+    try:
+        x509.load_pem_x509_certificate(path.read_bytes())
+    except OSError, ValueError:
+        return False
+    return True
+
+
+def _write_atomic(path: Path, data: bytes, mode: int) -> None:
+    """Write *data* to *path* with permissions *mode*, replacing it in one step."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "wb") as fh:
+        # O_CREAT's mode is filtered by the umask and ignored for an existing file.
+        os.fchmod(fh.fileno(), mode)
+        fh.write(data)
+    os.replace(tmp, path)
+
+
 async def download_amazon_root_ca(ca_path: Path) -> None:
-    """Download AmazonRootCA1.pem if not already present."""
-    if await asyncio.to_thread(ca_path.exists):
+    """Download AmazonRootCA1.pem unless a valid copy is already present."""
+    if await asyncio.to_thread(_is_valid_pem_certificate, ca_path):
         return
     logger.info("Downloading Amazon Root CA to %s", ca_path)
     async with httpx.AsyncClient() as client:
         resp = await client.get(AMAZON_ROOT_CA_URL)
         resp.raise_for_status()
-        await asyncio.to_thread(ca_path.write_bytes, resp.content)
+    x509.load_pem_x509_certificate(
+        resp.content
+    )  # raises ValueError if not a certificate
+    await asyncio.to_thread(_write_atomic, ca_path, resp.content, 0o644)
     logger.info("Amazon Root CA downloaded")
 
 
 def extract_p12_to_pem(
     p12_base64: str, password: str, cert_path: Path, key_path: Path
 ) -> None:
-    """Extract a PKCS#12 certificate to PEM cert + key files."""
+    """Extract a PKCS#12 certificate to PEM cert + key files.
+
+    The private key file is readable by its owner only (0600).
+    """
 
     p12_data = base64.b64decode(p12_base64)
     private_key, certificate, _ = pkcs12.load_key_and_certificates(
@@ -87,10 +118,10 @@ def extract_p12_to_pem(
         format=PrivateFormat.PKCS8,
         encryption_algorithm=NoEncryption(),
     )
-    key_path.write_bytes(key_pem)
+    _write_atomic(key_path, key_pem, 0o600)
 
     cert_pem = certificate.public_bytes(Encoding.PEM)
-    cert_path.write_bytes(cert_pem)
+    _write_atomic(cert_path, cert_pem, 0o644)
 
     logger.info("Extracted P12 to %s and %s", cert_path, key_path)
 
@@ -126,9 +157,14 @@ class IotClient:
         """Connect to AWS IoT MQTT and start listening for state updates."""
         self._on_state_update = on_state_update
         self._running = True
+        self._client = await self._connect()
+        self._listener_task = asyncio.create_task(self._listen_loop())
 
+    async def _connect(self) -> aiomqtt.Client:
+        """Open a new connection and subscribe to the account topic."""
         client_id = f"AP/{self._account_id}/{uuid.uuid4().hex}"
 
+        # Loading the files here fails fast on a bad CA, cert or key.
         ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ssl_context.load_verify_locations(str(self._ca_file))
         ssl_context.load_cert_chain(
@@ -142,7 +178,7 @@ class IotClient:
             keyfile=str(self._key_file),
         )
 
-        self._client = aiomqtt.Client(
+        client = aiomqtt.Client(
             hostname=self._endpoint,
             port=8883,
             identifier=client_id,
@@ -150,36 +186,61 @@ class IotClient:
             keepalive=120,
         )
 
-        await self._client.__aenter__()
-        await self._client.subscribe(self._account_topic, qos=0)
+        await client.__aenter__()
+        await client.subscribe(self._account_topic, qos=0)
         logger.info(
             "IoT MQTT connected to %s, subscribed to %s",
             self._endpoint,
             self._account_topic,
         )
+        return client
 
-        self._listener_task = asyncio.create_task(self._listen_loop())
-
-    async def _listen_loop(self) -> None:
-        """Listen for incoming IoT MQTT messages."""
-        if self._client is None:
+    async def _close_client(self) -> None:
+        client, self._client = self._client, None
+        if client is None:
             return
         try:
-            async for message in self._client.messages:
-                payload_str = message.payload.decode("utf-8", errors="replace")
+            await client.__aexit__(None, None, None)
+        except aiomqtt.MqttError:
+            # The link is already gone; the reconnect that follows is the recovery.
+            logger.debug("Closing the dropped IoT connection raised", exc_info=True)
+
+    async def _listen_loop(self) -> None:
+        """Listen for IoT messages, reconnecting with backoff when the link drops."""
+        backoff = _RECONNECT_INITIAL
+        while self._running:
+            if self._client is None:
                 try:
-                    packet = parse_iot_packet(payload_str)
-                    if packet and self._on_state_update:
-                        await self._on_state_update(packet.sku, packet.device, packet)
-                except Exception:
+                    self._client = await self._connect()
+                    backoff = _RECONNECT_INITIAL
+                except Exception as exc:
                     logger.warning(
-                        "Error processing IoT message; message dropped", exc_info=True
+                        "IoT MQTT reconnect failed: %s; retrying in %.0fs", exc, backoff
                     )
-        except aiomqtt.MqttError as exc:
-            if self._running:
-                logger.warning("IoT MQTT disconnected: %s", exc)
-        except asyncio.CancelledError:
-            pass
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, _RECONNECT_MAX)
+                    continue
+            try:
+                async for message in self._client.messages:
+                    await self._handle_message(message)
+            except aiomqtt.MqttError as exc:
+                logger.warning(
+                    "IoT MQTT disconnected: %s; reconnecting in %.0fs", exc, backoff
+                )
+                await self._close_client()
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, _RECONNECT_MAX)
+
+    async def _handle_message(self, message: aiomqtt.Message) -> None:
+        payload_str = message.payload.decode("utf-8", errors="replace")
+        try:
+            packet = parse_iot_packet(payload_str)
+            if packet and self._on_state_update:
+                await self._on_state_update(packet.sku, packet.device, packet)
+        except Exception:
+            logger.warning(
+                "Error processing IoT message; message dropped", exc_info=True
+            )
 
     async def stop(self) -> None:
         """Disconnect and clean up."""

@@ -43,6 +43,29 @@ def parse_temperature_constraints(
     return None
 
 
+def convert_temperature(value: int, from_unit: str, to_unit: str) -> int:
+    """Convert a whole-degree temperature between "C" and "F"."""
+    if from_unit == to_unit:
+        return value
+    if to_unit == "F":
+        return round(value * 9 / 5 + 32)
+    return round((value - 32) * 5 / 9)
+
+
+def target_temperature_range(
+    cap: DeviceCapability, unit: str
+) -> tuple[int, int] | None:
+    """The capability's settable range, expressed in *unit* ("C" or "F")."""
+    constraints = parse_temperature_constraints(cap)
+    if constraints is None:
+        return None
+    low, high, device_unit = constraints
+    return (
+        convert_temperature(low, device_unit, unit),
+        convert_temperature(high, device_unit, unit),
+    )
+
+
 def build_temperature_number_config(
     device: Device,
     instance: str,

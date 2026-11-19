@@ -112,7 +112,8 @@ Burn-down tracker: this repo's LuxPM project. Never put tracker keys in commit m
 ## Key Gotchas
 
 - `EnumOption.name` must default to `""` — Array segment options have no name field
-- LAN brightness is 0-255, Platform API is 0-100 (auto-scaled in LanClient)
+- LAN and Platform API brightness are both 0-100 (`build_brightness_command` clamps)
+- LAN replies are untrusted (any LAN host can send them): a scan reply is addressed at its UDP source, never its `ip` field; the id must be a MAC; a devStatus is coerced to clamped ints
 - LAN status responses come back on port 4002, not the sender's ephemeral port
 - Kelvin/mired roundtrip has ~35K error at 6500K (integer division)
 - Assets path: checks `Path("assets")` relative to CWD first (Docker), falls back to source-relative (dev)

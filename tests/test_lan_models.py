@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from app.core.color import DeviceColor
 from app.lan_api.models import (
     LanDevice,
@@ -27,7 +29,8 @@ class TestLanDevice:
             "wifiVersionHard": "1.00.10",
             "wifiVersionSoft": "1.02.03",
         }
-        dev = LanDevice.from_scan_response(data, "10.10.7.99")
+        dev = LanDevice.from_scan_response(data, "10.10.7.54")
+        assert dev is not None
         assert dev.ip == "10.10.7.54"
         assert dev.device == "AA:BB:CC:DD:EE:FF:00:11"
         assert dev.sku == "H6072"
@@ -40,22 +43,55 @@ class TestLanDevice:
             "sku": "H6841",
         }
         dev = LanDevice.from_scan_response(data, "10.10.30.196")
+        assert dev is not None
         assert dev.ip == "10.10.30.196"
         assert dev.device == "AA:BB:CC:DD:EE:FF:00:22"
         assert dev.sku == "H6841"
 
-    def test_from_scan_response_empty_ip(self) -> None:
-        """Empty string ip should also fall back to sender."""
-        data = {"ip": "", "device": "D1", "sku": "H6000"}
+    def test_from_scan_response_ip_field_is_not_trusted(self) -> None:
+        """The device is addressed at the reply's source, whatever its ip field says."""
+        data = {"ip": "192.0.2.1", "device": "AA:BB:CC:DD:EE:FF:00:33", "sku": "H6000"}
         dev = LanDevice.from_scan_response(data, "192.168.1.100")
+        assert dev is not None
         assert dev.ip == "192.168.1.100"
 
     def test_from_scan_response_missing_fields(self) -> None:
         """Minimal response — only required fields."""
-        data = {"device": "D1", "sku": "H7000"}
+        data = {"device": "AA:BB:CC:DD:EE:FF:00:44", "sku": "H7000"}
         dev = LanDevice.from_scan_response(data, "10.0.0.1")
+        assert dev is not None
         assert dev.ble_version_hard == ""
         assert dev.wifi_version_soft == ""
+
+    def test_from_scan_response_accepts_six_byte_mac(self) -> None:
+        dev = LanDevice.from_scan_response(
+            {"device": "aa:bb:cc:dd:ee:ff", "sku": "H6159"}, "10.0.0.2"
+        )
+        assert dev is not None
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            {"device": "AABBCCDDEEFF0011", "sku": "H6072"},  # a topic id, not a MAC
+            {"device": "D1", "sku": "H6000"},
+            {"device": ["AA:BB:CC:DD:EE:FF:00:11"], "sku": "H6072"},
+            {"device": "AA:BB:CC:DD:EE:FF:00:11", "sku": ["x"]},
+            {"device": "AA:BB:CC:DD:EE:FF:00:11", "sku": "<img src=x>"},
+            {"device": "AA:BB:CC:DD:EE:FF:00:11"},
+            {"sku": "H6072"},
+        ],
+    )
+    def test_from_scan_response_rejects_a_reply_that_is_not_a_govee_device(
+        self, data: dict[str, object]
+    ) -> None:
+        assert LanDevice.from_scan_response(data, "10.0.0.1") is None
+
+    @pytest.mark.parametrize(
+        "sender", ["255.255.255.255", "239.255.255.250", "0.0.0.0", "not-an-ip"]
+    )
+    def test_from_scan_response_rejects_a_non_unicast_sender(self, sender: str) -> None:
+        data = {"device": "AA:BB:CC:DD:EE:FF:00:11", "sku": "H6072"}
+        assert LanDevice.from_scan_response(data, sender) is None
 
 
 class TestLanDeviceStatus:
@@ -105,6 +141,35 @@ class TestLanDeviceStatus:
         status = LanDeviceStatus.from_status_response(data)
         assert status.color == DeviceColor(r=0, g=0, b=0)
         assert status.color_temperature_kelvin == 0
+
+    def test_from_status_clamps_to_protocol_ranges(self) -> None:
+        data = {
+            "onOff": 7,
+            "brightness": 100000,
+            "color": {"r": -5, "g": 256, "b": 12.9},
+            "colorTemInKelvin": 99999999,
+        }
+        status = LanDeviceStatus.from_status_response(data)
+        assert status.on is True
+        assert status.brightness == 100
+        assert status.color == DeviceColor(r=0, g=255, b=12)
+        assert status.color_temperature_kelvin == 10000
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            {"color": {"r": '"><img src=x onerror=alert(1)>'}},
+            {"color": 5},
+            {"brightness": "x"},
+            {"brightness": float("inf")},
+            {"colorTemInKelvin": None},
+        ],
+    )
+    def test_from_status_rejects_non_numeric_fields(
+        self, data: dict[str, object]
+    ) -> None:
+        with pytest.raises(ValueError):
+            LanDeviceStatus.from_status_response(data)
 
 
 class TestMessageBuilders:

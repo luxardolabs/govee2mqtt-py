@@ -6,4 +6,9 @@ paths = ["app", "tests", "lan_scan.py"]
 target = "py314"   # what the shipped image runs (Dockerfile: python:3.14-slim) — a fact, not a choice
 
 [test]
-coverage_min = 49   # measured by `make test` 2026-11-19: TOTAL 49.45% (branch). Ratchets UP only.
+coverage_min = 68   # measured by `make test` 2026-11-19: TOTAL 68.40% (branch). Ratchets UP only.
+
+[js]
+paths = ["assets"]       # layout exception: app/web/server.py serves the web UI from assets/
+source_type = "script"   # loaded by a plain <script src> tag, no bundler
+ecma_version = "2022"

@@ -180,6 +180,26 @@ def _request_guard(
     return guard
 
 
+# Every response forbids framing (clickjacking) and loads script, style and data only
+# from the bridge itself. The UI builds its rows with DOM calls, so it needs no inline
+# script, and CSSOM style writes are not inline styles under this policy.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+async def _set_security_headers(
+    _request: web.Request, response: web.StreamResponse
+) -> None:
+    response.headers.update(SECURITY_HEADERS)
+
+
 def _build_app(
     state_manager: StateManager,
     router: HassRouter,
@@ -189,6 +209,7 @@ def _build_app(
     """Build the aiohttp application with all routes."""
     hosts = default_allowed_hosts() if allowed_hosts is None else allowed_hosts
     app = web.Application(middlewares=[_request_guard(hosts)])
+    app.on_response_prepare.append(_set_security_headers)
 
     # Store references for handlers
     app[STATE_MANAGER_KEY] = state_manager
@@ -285,6 +306,8 @@ async def handle_colortemp(request: web.Request) -> web.Response:
         kelvin = int(request.match_info["kelvin"])
     except ValueError as exc:
         raise web.HTTPBadRequest(text="kelvin must be an integer") from exc
+    if not 1000 <= kelvin <= 10000:
+        raise web.HTTPBadRequest(text="kelvin must be 1000-10000")
 
     sm: StateManager = request.app[STATE_MANAGER_KEY]
     hass_router: HassRouter = request.app[ROUTER_KEY]
