@@ -28,11 +28,17 @@ LABEL org.opencontainers.image.version=$BUILD_VERSION \
       org.opencontainers.image.created=$BUILD_TIMESTAMP \
       org.opencontainers.image.source="https://github.com/luxardolabs/govee2mqtt-py"
 
+# The base image's OS packages, upgraded to their current security fixes.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd -r govee && useradd -r -g govee -d /app govee
 
 WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
+# The app never runs pip, and pip vendors its own urllib3 and msgpack, which no upgrade reaches:
+# the runtime carries no pip, in the venv or in the system Python.
+RUN /app/.venv/bin/python -m pip uninstall -y pip && python -m pip uninstall -y pip
 COPY assets/ assets/
 ENV PATH="/app/.venv/bin:$PATH"
 
