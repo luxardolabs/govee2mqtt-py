@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.hass.discovery import finite_int
 from app.platform_api.models import DeviceCapability
 
 
@@ -105,12 +106,12 @@ class ParsedWorkMode:
         for opt in wm_field.options:
             if not opt.name:
                 continue
-            value = opt.value
-            if not isinstance(value, (int, float)):
+            value = finite_int(opt.value)
+            if value is None:
                 continue
             parsed.modes[opt.name] = WorkMode(
                 name=opt.name,
-                value=int(value),
+                value=value,
             )
 
         # Add values from modeValue enum
@@ -125,16 +126,18 @@ class ParsedWorkMode:
                 # Check for defaultValue via model_extra
                 extras = opt.model_extra or {}
                 if "defaultValue" in extras:
-                    dv = extras["defaultValue"]
-                    if isinstance(dv, (int, float)):
-                        mode.default_value = int(dv)
+                    dv = finite_int(extras["defaultValue"])
+                    if dv is not None:
+                        mode.default_value = dv
 
                 # Check for explicit range
                 if "range" in extras:
                     r = extras["range"]
-                    if isinstance(r, dict) and "min" in r and "max" in r:
-                        mode.value_range = (int(r["min"]), int(r["max"]))
-                        continue
+                    if isinstance(r, dict):
+                        low, high = finite_int(r.get("min")), finite_int(r.get("max"))
+                        if low is not None and high is not None and low <= high:
+                            mode.value_range = (low, high)
+                            continue
 
                 # Check for nested options (value list)
                 if "options" in extras:
@@ -142,12 +145,10 @@ class ParsedWorkMode:
                     if isinstance(sub_opts, list):
                         for sub_opt in sub_opts:
                             if isinstance(sub_opt, dict) and "value" in sub_opt:
-                                sv = sub_opt["value"]
+                                sv = finite_int(sub_opt["value"])
                                 sn = sub_opt.get("name")
-                                if isinstance(sv, (int, float)):
-                                    mode.values.append(
-                                        WorkModeValue(value=int(sv), name=sn)
-                                    )
+                                if sv is not None:
+                                    mode.values.append(WorkModeValue(value=sv, name=sn))
 
                         # If values form contiguous range, collapse to value_range
                         cr = mode.contiguous_value_range()

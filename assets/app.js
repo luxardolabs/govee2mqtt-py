@@ -97,12 +97,13 @@ function deviceUrl(deviceId, suffix) {
 // bridge reports state read after the command (or OPTIMISTIC_MS pass), so the
 // row does not flick back to the value from before the command.
 const OPTIMISTIC_MS = 10000;
-const optimistic = new Map();  // device id -> { changes, at }
+const optimistic = new Map();  // device id -> { changes, at, since }
 
 function optimisticUpdate(deviceId, changes) {
   const held = optimistic.get(deviceId);
-  optimistic.set(deviceId, { changes: Object.assign(held ? held.changes : {}, changes), at: Date.now() });
   const device = devices.find(d => d.id === deviceId);
+  const since = held ? held.since : text(device && device.state ? device.state.updated : '');
+  optimistic.set(deviceId, { changes: Object.assign(held ? held.changes : {}, changes), at: Date.now(), since });
   if (device && device.state) {
     Object.assign(device.state, changes);
     renderTable();
@@ -113,18 +114,33 @@ function applyOptimistic(device) {
   const held = optimistic.get(device.id);
   if (!held) return;
   const s = device.state;
-  const updated = s ? Date.parse(text(s.updated)) : NaN;
-  if (Date.now() - held.at > OPTIMISTIC_MS || (Number.isFinite(updated) && updated > held.at)) {
+  const updated = s ? text(s.updated) : '';
+  if (Date.now() - held.at > OPTIMISTIC_MS || (updated !== '' && updated !== held.since)) {
     optimistic.delete(device.id);
   } else if (s && typeof s === 'object') {
     Object.assign(s, held.changes);
   }
 }
 
+// Send a command; when the bridge refuses it, the values shown for it are dropped
+// and the page says so until the next refresh shows the real state.
+const FAILED_MS = 10000;
+let failedUntil = 0;  // while set, the header says a command failed
+
+async function sendCommand(deviceId, suffix) {
+  const result = await apiCall(deviceUrl(deviceId, suffix), 'POST');
+  if (result === null) {
+    optimistic.delete(deviceId);
+    failedUntil = Date.now() + FAILED_MS;
+    // Rebuild every row, the one in use too, so the refused value is not left on screen.
+    await refreshDevices(true);
+  }
+}
+
 function togglePower(deviceId, currentlyOn) {
   const action = currentlyOn ? 'off' : 'on';
   optimisticUpdate(deviceId, { on: !currentlyOn });
-  apiCall(deviceUrl(deviceId, 'power/' + action), 'POST');
+  sendCommand(deviceId, 'power/' + action);
 }
 
 function setColor(deviceId, hexColor) {
@@ -134,19 +150,19 @@ function setColor(deviceId, hexColor) {
   const g = parseInt(hex.substring(2, 4), 16);
   const b = parseInt(hex.substring(4, 6), 16);
   optimisticUpdate(deviceId, { color: { r, g, b } });
-  apiCall(deviceUrl(deviceId, 'color/' + hex), 'POST');
+  sendCommand(deviceId, 'color/' + hex);
 }
 
 function setBrightness(deviceId, level) {
   const value = clampInt(level, 0, 100);
   optimisticUpdate(deviceId, { brightness: value });
-  apiCall(deviceUrl(deviceId, 'brightness/' + value), 'POST');
+  sendCommand(deviceId, 'brightness/' + value);
 }
 
 function setScene(deviceId, sceneName) {
   if (!pathSafe(sceneName)) return;
   optimisticUpdate(deviceId, { scene: sceneName });
-  apiCall(deviceUrl(deviceId, 'scene/' + encodeURIComponent(sceneName)), 'POST');
+  sendCommand(deviceId, 'scene/' + encodeURIComponent(sceneName));
 }
 
 // --- Scenes ---
@@ -229,7 +245,7 @@ function renderDeviceRow(device) {
   picker.value = hex;
   picker.title = hex;
   picker.disabled = !controllable;
-  picker.addEventListener('change', () => { picker.blur(); setColor(id, picker.value); });
+  picker.addEventListener('change', () => setColor(id, picker.value));
   swatch.appendChild(picker);
   colorCell.appendChild(swatch);
 
@@ -243,7 +259,7 @@ function renderDeviceRow(device) {
   slider.value = String(brightness);
   slider.title = brightness + '%';
   slider.disabled = !controllable;
-  slider.addEventListener('change', () => { slider.blur(); setBrightness(id, slider.value); });
+  slider.addEventListener('change', () => setBrightness(id, slider.value));
   brightWrap.append(slider, el('span', 'text-[11px] text-gray-500 w-8 text-right font-mono', brightness + '%'));
   brightCell.appendChild(brightWrap);
 
@@ -254,7 +270,7 @@ function renderDeviceRow(device) {
   current.value = '';
   select.appendChild(current);
   select.disabled = !controllable;
-  select.addEventListener('change', () => { select.blur(); setScene(id, select.value); });
+  select.addEventListener('change', () => setScene(id, select.value));
   select.addEventListener('focus', () => populateScenes(select, id));
   sceneCell.appendChild(select);
 
@@ -280,7 +296,7 @@ function messageRow(message) {
   return row;
 }
 
-function renderTable() {
+function renderTable(rebuildAll = false) {
   const tbody = document.getElementById('device-table');
   if (devices.length === 0) {
     tbody.replaceChildren(messageRow('No devices found'));
@@ -289,26 +305,43 @@ function renderTable() {
   // A control in use (an open scene list, a dragged slider) keeps its row; every
   // other row is rebuilt from the latest state.
   const active = document.activeElement;
-  const inUse = active && active.matches && active.matches('select, input') && tbody.contains(active)
+  const inUse = !rebuildAll && active && active.matches && active.matches('select, input') && tbody.contains(active)
     ? active.closest('tr') : null;
-  const keepId = inUse ? inUse.dataset.deviceId : undefined;
-  tbody.replaceChildren(...devices.map(d => (keepId !== undefined && text(d.id) === keepId ? inUse : renderDeviceRow(d))));
+  const keepAt = inUse ? devices.findIndex(d => text(d.id) === inUse.dataset.deviceId) : -1;
+  if (keepAt < 0) {
+    tbody.replaceChildren(...devices.map(renderDeviceRow));
+    return;
+  }
+  const fresh = renderDeviceRow(devices[keepAt]);
+  const focusedCell = active.closest('td');
+  const freshCells = Array.from(fresh.children);
+  Array.from(inUse.children).forEach((cell, i) => {
+    if (cell !== focusedCell && freshCells[i]) cell.replaceWith(freshCells[i]);
+  });
+  inUse.className = fresh.className;
+  for (const row of Array.from(tbody.children)) {
+    if (row !== inUse) row.remove();
+  }
+  inUse.before(...devices.slice(0, keepAt).map(renderDeviceRow));
+  inUse.after(...devices.slice(keepAt + 1).map(renderDeviceRow));
 }
 
-async function refreshDevices() {
+async function refreshDevices(rebuildAll = false) {
   const data = await apiCall('/api/devices');
   if (!Array.isArray(data)) {
     document.getElementById('status-dot').className = 'w-2 h-2 rounded-full bg-red-500';
     document.getElementById('status-text').textContent = 'Disconnected';
     return;
   }
-  document.getElementById('status-dot').className = 'w-2 h-2 rounded-full bg-green-500 status-pulse';
-  document.getElementById('status-text').textContent = 'Connected';
+  const failed = Date.now() < failedUntil;
+  document.getElementById('status-dot').className = failed
+    ? 'w-2 h-2 rounded-full bg-red-500' : 'w-2 h-2 rounded-full bg-green-500 status-pulse';
+  document.getElementById('status-text').textContent = failed ? 'Command failed' : 'Connected';
   devices = data.filter(d => d && typeof d === 'object');
   const lanCount = devices.filter(d => d.has_lan).length;
   document.getElementById('device-count').textContent = devices.length + ' devices · ' + lanCount + ' LAN';
   devices.forEach(applyOptimistic);
-  renderTable();
+  renderTable(rebuildAll);
 }
 
 refreshDevices();

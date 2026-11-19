@@ -254,8 +254,13 @@ async def start_iot_client(
         account_id=login.account_id,
         account_topic=login.topic,
     )
-    await iot_client.start(on_iot_state_update)
+    # Tracked before it starts, so a shutdown during the start still stops it.
     state_manager.iot_client = iot_client
+    try:
+        await iot_client.start(on_iot_state_update)
+    except Exception:
+        state_manager.iot_client = None
+        raise
     return iot_client
 
 
@@ -302,6 +307,7 @@ async def run() -> None:
     router: HassRouter | None = None
     web_runner: web.AppRunner | None = None
     tasks: list[asyncio.Task[None]] = []
+    failed = False
     try:
         # Start LAN client (if enabled)
         lan_client = await start_lan_client(config, state_manager)
@@ -370,6 +376,7 @@ async def run() -> None:
         # Run message loop (blocks until disconnected)
         await mqtt_message_loop(mqtt, router)
     except Exception as exc:
+        failed = True
         logger.exception("Stopping after an error: %s", exc)
     finally:
         # One shutdown: a signal from here on must not cut the cleanup short.
@@ -383,13 +390,20 @@ async def run() -> None:
         if router is not None:
             await router.close()
         await state_manager.close()
-        if iot_client:
-            await iot_client.stop()
-        if lan_client:
-            await lan_client.stop()
+        # A client still starting (LAN discovery wait, IoT connect) is known to the
+        # state manager before run() holds it.
+        iot_running = iot_client or state_manager.iot_client
+        if iot_running:
+            await iot_running.stop()
+        lan_running = lan_client or state_manager.lan_client
+        if lan_running:
+            await lan_running.stop()
         await api_client.close()
         if mqtt is not None:
             await mqtt.disconnect()
+    if failed:
+        # Non-zero, so restart policies such as on-failure restart the bridge.
+        sys.exit(1)
 
 
 _SHUTDOWN_SIGNALS = (signal.SIGTERM, signal.SIGINT)
@@ -404,7 +418,10 @@ def _acknowledge_further_signals() -> None:
     under way (nor, with no handler at all, to kill the process)."""
     loop = asyncio.get_running_loop()
     for sig in _SHUTDOWN_SIGNALS:
-        loop.add_signal_handler(sig, _already_stopping)
+        try:
+            loop.add_signal_handler(sig, _already_stopping)
+        except NotImplementedError, RuntimeError, ValueError:
+            return  # this loop or thread cannot take signal handlers
 
 
 def _resolve_assets_path() -> Path:
