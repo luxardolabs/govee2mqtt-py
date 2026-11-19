@@ -441,6 +441,41 @@ class TestWebSecurity:
             )
             assert proxied.status == 200, entry
 
+    async def test_sharp_s_lookalike_is_not_the_listed_ss_name(
+        self, aiohttp_client: AiohttpClient, tmp_path: Path
+    ) -> None:
+        # bo\u00df.com is a different IDNA-2008 domain from boss.com: a rebinding page under
+        # govee.xn--bo-hia.com must not pass for the listed govee.boss.com
+        app = _make_test_app(tmp_path, allowed_hosts=frozenset({"govee.boss.com"}))
+        client = await aiohttp_client(app)
+        resp = await client.get(
+            "/api/devices", headers={"Host": "govee.xn--bo-hia.com:8056"}
+        )
+        assert resp.status == 403
+        resp = await client.post(
+            self.POWER_ON, json={}, headers={"Host": "govee.xn--bo-hia.com:8056"}
+        )
+        assert resp.status == 403
+
+    @pytest.mark.parametrize("entry", ["xn--strae-oqa.lan", "stra\u00dfe.lan"])
+    async def test_sharp_s_name_works_as_the_browser_sends_it(
+        self, aiohttp_client: AiohttpClient, tmp_path: Path, entry: str
+    ) -> None:
+        # a browser sends stra\u00dfe.lan as xn--strae-oqa.lan in Host and Origin; the operator may
+        # list either spelling
+        app = _make_test_app(tmp_path, allowed_hosts=frozenset({entry}))
+        client = await aiohttp_client(app)
+        direct = await client.get(
+            "/api/devices", headers={"Host": "xn--strae-oqa.lan:8056"}
+        )
+        assert direct.status == 200
+        proxied = await client.post(
+            self.POWER_ON,
+            json={},
+            headers={"Host": "127.0.0.1:8056", "Origin": "https://xn--strae-oqa.lan"},
+        )
+        assert proxied.status == 200
+
     async def test_a_listed_ip_is_accepted_as_a_proxy_origin(
         self, aiohttp_client: AiohttpClient, tmp_path: Path
     ) -> None:

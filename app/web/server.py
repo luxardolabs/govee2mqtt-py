@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import idna
 from aiohttp import web
 
 from app.device.device import Device
@@ -80,11 +81,19 @@ def parse_color_hex(hex_str: str) -> tuple[int, int, int]:
 
 
 def _canonical_host(host: str) -> str:
-    """One spelling per host: lowercase, no trailing dot, IDNA A-label (what a browser sends)."""
+    """One spelling per host: lowercase, no trailing dot, the IDNA-2008 A-label a browser sends.
+
+    Hosts are compared as A-labels, never decoded: IDNA-2003 (Python's `idna` codec) maps
+    \u00df to "ss", which would make the distinct domain bo\u00df.com pass for boss.com. A
+    Unicode name is encoded with UTS #46 non-transitional processing, as browsers do; a name
+    it cannot encode is kept as given, and so matches nothing a browser sends.
+    """
     host = host.strip().rstrip(".").lower()
+    if host.isascii():
+        return host
     try:
-        return host.encode("idna").decode("ascii")
-    except UnicodeError:
+        return idna.encode(host, uts46=True, transitional=False).decode("ascii")
+    except idna.IDNAError:
         return host
 
 
@@ -137,7 +146,7 @@ def _request_guard(
     @web.middleware
     async def guard(request: web.Request, handler: Handler) -> web.StreamResponse:
         try:
-            host = request.url.host
+            host = request.url.raw_host  # the A-label as sent, never decoded
         except ValueError:  # a Host IDNA cannot encode (UnicodeError is a ValueError)
             raise web.HTTPBadRequest(text="malformed Host header") from None
         if not _host_allowed(host, allowed_hosts):

@@ -5,9 +5,11 @@ Server: https://openapi.api.govee.com
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
+from functools import partial
 from typing import Any
 
 import httpx
@@ -60,6 +62,8 @@ class GoveeApiClient:
         )
         # device id -> (monotonic expiry, scene names)
         self._scene_cache: dict[str, tuple[float, list[str]]] = {}
+        # device id -> the fetch in flight, which concurrent callers await instead of starting their own
+        self._scene_fetches: dict[str, asyncio.Task[list[str]]] = {}
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -167,12 +171,29 @@ class GoveeApiClient:
         return parsed.payload.capabilities
 
     async def list_scene_names(self, device: HttpDeviceInfo) -> list[str]:
-        """Return a sorted, deduplicated list of scene names for a device (cached per device)."""
-        now = _clock()
-        cached = self._scene_cache.get(device.device)
-        if cached is not None and cached[0] > now:
-            return list(cached[1])
+        """Return a sorted, deduplicated list of scene names for a device (cached per device).
 
+        Concurrent callers for one device share a single fetch, so N simultaneous page loads
+        still cost one round of cloud calls.
+        """
+        cached = self._scene_cache.get(device.device)
+        if cached is not None and cached[0] > _clock():
+            return list(cached[1])
+        fetch = self._scene_fetches.get(device.device)
+        if fetch is None:
+            fetch = asyncio.create_task(self._fetch_scene_names(device))
+            self._scene_fetches[device.device] = fetch
+            fetch.add_done_callback(partial(self._forget_scene_fetch, device.device))
+        return list(await asyncio.shield(fetch))
+
+    def _forget_scene_fetch(
+        self, device_id: str, _fetch: asyncio.Task[list[str]]
+    ) -> None:
+        """Drop a finished fetch, so the next miss starts a new one."""
+        self._scene_fetches.pop(device_id, None)
+
+    async def _fetch_scene_names(self, device: HttpDeviceInfo) -> list[str]:
+        """Fetch a device's scene names from the cloud and cache them."""
         result: list[str] = []
         fetched_all = True
         all_caps: list[DeviceCapability] = []
@@ -224,9 +245,11 @@ class GoveeApiClient:
         if unique:
             unique.insert(0, "")
 
+        # The window runs from the end of the fetch: a cloud that hangs to the timeout would
+        # otherwise leave an entry that is already expired, and retries unbounded in an outage.
         ttl = SCENE_CACHE_SECONDS if fetched_all else SCENE_RETRY_SECONDS
-        self._scene_cache[device.device] = (now + ttl, unique)
-        return list(unique)
+        self._scene_cache[device.device] = (_clock() + ttl, unique)
+        return unique
 
     # ------------------------------------------------------------------
     # Convenience control methods
