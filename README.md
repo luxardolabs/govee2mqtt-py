@@ -93,6 +93,10 @@ The web UI has no login, so it refuses requests that another web page could make
 
 Every response carries a Content-Security-Policy that allows script and styles only from the bridge and refuses framing, so another site cannot load the dashboard in a frame. Device names and addresses come from the Govee cloud and from LAN replies any host can send; the page always shows them as text.
 
+## MQTT Broker Access
+
+Any client that can publish to your MQTT broker controls your devices: the bridge acts on every command under `gv2mqtt/#` and on `homeassistant/status`. Such a client can also spend the Govee account's daily API quota, shared by every bridge on the account: each command is a cloud call, and refresh requests are limited to one cloud read per device every 5 seconds (about 17,000 a day). Give broker access only to clients you trust with your devices.
+
 ## LAN Control
 
 Govee's LAN API has no authentication, so the bridge treats every LAN reply as a claim to check. Only lights use LAN control: any other device the account lists (heaters, humidifiers, appliances) is always controlled through the cloud. A light's LAN address is the one that answers a direct scan with that light's id. When a reply names a known light from a new address, the bridge asks both addresses again, and the light moves only when the new address answers as it and the old one no longer does. LAN control of lights trusts the hosts on your LAN: a host that forges LAN replies (spoofed sender addresses included) can redirect or block the bridge's LAN control of a light, which it could already do by sending your lights commands directly. It cannot move a heater, humidifier or appliance off the cloud, make the bridge send it more than one packet per reply, or affect the web UI or Home Assistant beyond that light.
