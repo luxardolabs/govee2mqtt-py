@@ -52,3 +52,10 @@ webhook = 0
 mounts = 0
 jobs = 0
 tools = 0
+
+[slices."entry-points"]
+fingerprint = "b08d5cda9514926723ad7a8a31e920ce1d632b3832b550f88e360688841a4bb6"
+commit = "01ee93d"
+date = "2026-11-19"
+epic = "the LuxPM adversarial-audit issue of 2026-11-19"  # public repo: no tracker keys
+findings = ["7fae8d4", "aa50711", "3fc2693", "c3ae894", "5eca72b", "3fedb2c", "789a1d0", "01ee93d"]
