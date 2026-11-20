@@ -269,7 +269,7 @@ async def test_control_command_on_live_iot(
 async def test_control_dead_iot_client_falls_back(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Pre-change shape: the dead client stays set, publish raises, Platform API used."""
+    """A dead IoT client still set: publish raises, and the Platform API is used."""
     sm, dev, api, iot = await _iot_rig(monkeypatch, tmp_path, drop=False)
     try:
         dead = _DropClient()
