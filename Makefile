@@ -10,7 +10,7 @@ REGISTRY ?=
 # Guard pins: COMMITTED facts (`:=`, never `?=`) — repo.guard_pins_not_overridable.
 LUXARCH_VERSION  := 0.373.1
 LUXLINT_VERSION  := 0.81.1
-LUXAUDIT_VERSION := 0.20.0
+LUXAUDIT_VERSION := 0.21.0
 LUXARCH  := $(REGISTRY)/luxardolabs/luxarch:$(LUXARCH_VERSION)
 LUXLINT  := $(REGISTRY)/luxardolabs/luxlint:$(LUXLINT_VERSION)
 LUXAUDIT := $(REGISTRY)/luxardolabs/luxaudit:$(LUXAUDIT_VERSION)
