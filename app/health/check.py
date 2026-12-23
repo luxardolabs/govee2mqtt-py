@@ -15,9 +15,8 @@ from app.config import _get_config
 _TIMEOUT_SECONDS = 5
 
 
-def request_web_api() -> None:
-    """Request the local web API; raise OSError or HTTPException when it does not answer 200."""
-    port = int(_get_config("GOVEE_HTTP_PORT", "8056") or "8056")
+def request_web_api(port: int) -> None:
+    """Request the web API on local `port`; raise OSError or HTTPException when it does not answer 200."""
     # never through a proxy: HTTP_PROXY in the container would route this loopback probe away
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     url = f"http://127.0.0.1:{port}/api/devices"
@@ -28,8 +27,9 @@ def request_web_api() -> None:
 
 def main() -> int:
     """Probe the local web API; return the process exit code (0 healthy, 1 not)."""
+    port = int(_get_config("GOVEE_HTTP_PORT", "8056") or "8056")
     try:
-        request_web_api()
+        request_web_api(port)
     except (OSError, http.client.HTTPException) as exc:
         sys.stderr.write(f"unhealthy: {exc}\n")
         return 1

@@ -31,11 +31,11 @@ def _probe(path: Path, max_age: str = "60") -> int:
 
 
 @pytest.fixture(autouse=True)
-def web_api(monkeypatch: pytest.MonkeyPatch) -> dict[str, OSError | None]:
+def web_api(monkeypatch: pytest.MonkeyPatch) -> dict[str, Exception | None]:
     """The web API as the heartbeat sees it: it answers until a test sets a failure."""
-    state: dict[str, OSError | None] = {"failure": None}
+    state: dict[str, Exception | None] = {"failure": None}
 
-    def request() -> None:
+    def request(_port: int) -> None:
         if state["failure"] is not None:
             raise state["failure"]
 
@@ -61,7 +61,7 @@ async def _until_touched(path: Path, since: float = 0) -> None:
 
 async def test_a_beating_daemon_is_healthy(tmp_path: Path) -> None:
     alive = tmp_path / "alive"
-    task = asyncio.create_task(heartbeat(alive, interval=0.01))
+    task = asyncio.create_task(heartbeat(alive, 8056, interval=0.01))
     try:
         await _until_touched(alive)
         assert await asyncio.to_thread(_probe, alive) == 0
@@ -75,7 +75,7 @@ async def test_each_beat_renews_the_file(tmp_path: Path) -> None:
     stale = time.time() - 3600
     os.utime(alive, (stale, stale))
     assert await asyncio.to_thread(_probe, alive) == 1
-    task = asyncio.create_task(heartbeat(alive, interval=0.01))
+    task = asyncio.create_task(heartbeat(alive, 8056, interval=0.01))
     try:
         await _until_touched(alive, since=stale + 1)
         assert await asyncio.to_thread(_probe, alive) == 0
@@ -92,7 +92,7 @@ async def test_an_unwritable_heartbeat_is_logged_and_retried(
 ) -> None:
     alive = tmp_path / "missing" / "alive"
     with caplog.at_level(logging.WARNING, logger="app.health.heartbeat"):
-        task = asyncio.create_task(heartbeat(alive, interval=0.01))
+        task = asyncio.create_task(heartbeat(alive, 8056, interval=0.01))
         try:
             async with asyncio.timeout(5):
                 while not caplog.records:
@@ -120,7 +120,7 @@ def test_the_daemon_beats_once_its_web_server_is_up(
         started.append("web server")
         return AsyncMock()
 
-    async def beat(_path: Path) -> None:
+    async def beat(_path: Path, _port: int) -> None:
         started.append("heartbeat")
 
     monkeypatch.setattr(main_mod, "start_web_server", web_server)
@@ -130,12 +130,14 @@ def test_the_daemon_beats_once_its_web_server_is_up(
 
 
 async def test_no_beat_while_the_web_api_does_not_answer(
-    tmp_path: Path, web_api: dict[str, OSError | None], caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    web_api: dict[str, Exception | None],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     alive = tmp_path / "alive"
     web_api["failure"] = OSError(24, "too many open files")
     with caplog.at_level(logging.WARNING, logger="app.health.heartbeat"):
-        task = asyncio.create_task(heartbeat(alive, interval=0.01))
+        task = asyncio.create_task(heartbeat(alive, 8056, interval=0.01))
         try:
             async with asyncio.timeout(5):
                 while len(caplog.records) < 3:
@@ -146,6 +148,21 @@ async def test_no_beat_while_the_web_api_does_not_answer(
             await _until_touched(alive)
         finally:
             await _stop(task)
+
+
+async def test_an_unexpected_error_costs_one_beat_not_the_heartbeat(
+    tmp_path: Path, web_api: dict[str, Exception | None]
+) -> None:
+    alive = tmp_path / "alive"
+    web_api["failure"] = RuntimeError("can't start new thread")
+    task = asyncio.create_task(heartbeat(alive, 8056, interval=0.01))
+    try:
+        await asyncio.sleep(0.1)
+        assert not task.done()
+        web_api["failure"] = None
+        await _until_touched(alive)
+    finally:
+        await _stop(task)
 
 
 @pytest.mark.parametrize("left_by_last_run", [True, False])

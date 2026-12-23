@@ -364,7 +364,7 @@ async def run() -> None:
         )
 
         # Startup is complete: from here the container healthcheck reads this process as alive.
-        tasks.append(asyncio.create_task(heartbeat(HEARTBEAT_FILE)))
+        tasks.append(asyncio.create_task(heartbeat(HEARTBEAT_FILE, config.http_port)))
 
         # Wait for startup to settle, then register
         logger.info(

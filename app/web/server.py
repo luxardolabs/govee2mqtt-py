@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import idna
 from aiohttp import web
+from aiohttp.web_log import AccessLogger
 
 from app.device.device import Device
 from app.hass.router import HassRouter
@@ -345,6 +346,21 @@ async def handle_scene(request: web.Request) -> web.Response:
 WEB_SHUTDOWN_TIMEOUT = 1.0
 
 
+class _AccessLog(AccessLogger):
+    """aiohttp's access log without the heartbeat's own requests, one every few seconds."""
+
+    def log(
+        self, request: web.BaseRequest, response: web.StreamResponse, time: float
+    ) -> None:
+        heartbeat = (
+            request.remote == "127.0.0.1"
+            and request.path == "/api/devices"
+            and response.status == 200
+        )
+        if not heartbeat:
+            super().log(request, response, time)
+
+
 async def start_web_server(
     state_manager: StateManager,
     router: HassRouter,
@@ -356,7 +372,9 @@ async def start_web_server(
     app = _build_app(
         state_manager, router, assets_path, default_allowed_hosts(allowed_hosts)
     )
-    runner = web.AppRunner(app, shutdown_timeout=WEB_SHUTDOWN_TIMEOUT)
+    runner = web.AppRunner(
+        app, shutdown_timeout=WEB_SHUTDOWN_TIMEOUT, access_log_class=_AccessLog
+    )
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
