@@ -1,4 +1,4 @@
-"""Tests for the container healthcheck (app.health.check)."""
+"""Tests for the web API probe (app.health.check), which the heartbeat asks before each beat."""
 
 import asyncio
 import os
@@ -66,7 +66,7 @@ async def test_healthy_even_when_a_proxy_is_configured(
         "no_proxy": "localhost",
     }
     try:
-        # a fresh process, as the HEALTHCHECK runs it (urllib caches its opener per process)
+        # a fresh process, as an operator runs it by hand (urllib caches its opener per process)
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
