@@ -160,7 +160,7 @@ app/
 │   └── work_mode.py         # Work mode parser
 ├── health/                  # Container healthcheck
 │   ├── heartbeat.py         # Touches /tmp/alive; scripts/healthcheck.py reads it (Dockerfile HEALTHCHECK)
-│   └── check.py             # python -m app.health.check: probe the web API by hand
+│   └── check.py             # Whether the web API answers (asked before each beat)
 └── web/                     # Web UI
     └── server.py            # aiohttp REST API + static serving
 ```

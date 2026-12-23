@@ -15,7 +15,7 @@ from app.config import Config
 from app.core.logging_config import configure_logging
 from app.hass.mqtt_client import MqttClient
 from app.hass.router import HASS_REGISTER_DELAY, HassRouter
-from app.health.heartbeat import heartbeat
+from app.health.heartbeat import HEARTBEAT_FILE, clear_heartbeat, heartbeat
 from app.iot_api.client import (
     IotClient,
     download_amazon_root_ca,
@@ -268,6 +268,7 @@ async def start_iot_client(
 async def run() -> None:
     """Main async entry point."""
     logger.info("Starting govee2mqtt v%s", __version__)
+    await clear_heartbeat(HEARTBEAT_FILE)
 
     # Load config
     try:
@@ -363,7 +364,7 @@ async def run() -> None:
         )
 
         # Startup is complete: from here the container healthcheck reads this process as alive.
-        tasks.append(asyncio.create_task(heartbeat()))
+        tasks.append(asyncio.create_task(heartbeat(HEARTBEAT_FILE)))
 
         # Wait for startup to settle, then register
         logger.info(

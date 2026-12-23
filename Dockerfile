@@ -58,7 +58,7 @@ ENV GOVEE_CACHE_DIR=/data
 
 EXPOSE 8056
 
-# The daemon touches /tmp/alive every 15 s once startup is complete (app/health/heartbeat.py).
+# The daemon touches /tmp/alive every 15 s while its web API answers (app/health/heartbeat.py).
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
     CMD ["python", "-I", "-S", "/app/scripts/healthcheck.py", "alive", "/tmp/alive", "60"]
 

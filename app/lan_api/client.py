@@ -95,6 +95,8 @@ class LanClient:
         self._on_device_discovered: OnDeviceDiscovered | None = None
         self._known_devices: dict[str, LanDevice] = {}  # device_id -> LanDevice
         self._backoff = _INITIAL_BACKOFF
+        # Scan targets whose last send failed: target -> the error
+        self._scan_failures: dict[str, str] = {}
 
         # Status response multiplexing: device_ip -> Queue of LanDeviceStatus
         # Every query waiting on an IP gets each status that IP sends.
@@ -203,10 +205,24 @@ class LanClient:
             targets.append("255.255.255.255")
 
         for target in targets:
+            # swallowed-exceptions: _note_scan_failure warns when a target starts failing
             try:
                 self._sender_sock.sendto(msg, (target, SCAN_PORT))
             except OSError as exc:
-                logger.warning("Failed to send scan to %s: %s", target, exc)
+                self._note_scan_failure(target, exc)
+            else:
+                self._scan_failures.pop(target, None)
+
+    def _note_scan_failure(self, target: str, exc: OSError) -> None:
+        """Warn when a target starts failing or fails differently; scans repeat every few seconds."""
+        reason = str(exc)
+        level = (
+            logging.DEBUG
+            if self._scan_failures.get(target) == reason
+            else logging.WARNING
+        )
+        self._scan_failures[target] = reason
+        logger.log(level, "Failed to send scan to %s: %s", target, reason)
 
     @staticmethod
     def _get_broadcast_addresses() -> list[str]:
@@ -226,7 +242,7 @@ class LanClient:
                 iface_name = buf[i : i + 16].tobytes().split(b"\0", 1)[0].decode()
                 if iface_name == "lo":
                     continue
-                # swallowed-exceptions: an interface with no broadcast address (a tunnel) is not a scan target
+                # swallowed-exceptions: an interface with no IPv4 address, or gone since it was listed
                 with contextlib.suppress(OSError):
                     ifreq = struct.pack("256s", iface_name.encode())
                     brdaddr = fcntl.ioctl(sock.fileno(), 0x8919, ifreq)
@@ -286,7 +302,7 @@ class LanClient:
             return
 
         for queue in self._scan_waiters.get(sender_ip, []):
-            # swallowed-exceptions: a full queue means this waiter already holds an answer
+            # swallowed-exceptions: past the queue's bound a reply is dropped, so a flood cannot grow it
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(lan_dev.device)
 

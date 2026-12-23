@@ -8,11 +8,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 import app.main as main_mod
+from app.health import heartbeat as heartbeat_mod
 from app.health.heartbeat import HEARTBEAT_FILE, HEARTBEAT_INTERVAL, heartbeat
 from tests.test_shutdown_and_read_ordering import _patch_run
 
@@ -27,6 +28,14 @@ def _probe(path: Path, max_age: str = "60") -> int:
         check=False,
         capture_output=True,
     ).returncode
+
+
+@pytest.fixture(autouse=True)
+def web_api(monkeypatch: pytest.MonkeyPatch) -> dict[str, str | None]:
+    """The web API as the heartbeat sees it: it answers until a test sets a failure."""
+    state: dict[str, str | None] = {"failure": None}
+    monkeypatch.setattr(heartbeat_mod, "web_api_failure", lambda: state["failure"])
+    return state
 
 
 async def _stop(task: asyncio.Task[None]) -> None:
@@ -106,10 +115,54 @@ def test_the_daemon_beats_once_its_web_server_is_up(
         started.append("web server")
         return AsyncMock()
 
-    async def beat() -> None:
+    async def beat(_path: Path) -> None:
         started.append("heartbeat")
 
     monkeypatch.setattr(main_mod, "start_web_server", web_server)
     monkeypatch.setattr(main_mod, "heartbeat", beat)
     main_mod.main()
     assert started == ["web server", "heartbeat"]
+
+
+async def test_no_beat_while_the_web_api_does_not_answer(
+    tmp_path: Path, web_api: dict[str, str | None], caplog: pytest.LogCaptureFixture
+) -> None:
+    alive = tmp_path / "alive"
+    web_api["failure"] = "too many open files"
+    with caplog.at_level(logging.WARNING, logger="app.health.heartbeat"):
+        task = asyncio.create_task(heartbeat(alive, interval=0.01))
+        try:
+            async with asyncio.timeout(5):
+                while len(caplog.records) < 3:
+                    await asyncio.sleep(0.01)
+            assert await asyncio.to_thread(_probe, alive) == 1
+            assert "too many open files" in caplog.records[0].getMessage()
+            web_api["failure"] = None
+            await _until_touched(alive)
+        finally:
+            await _stop(task)
+
+
+@pytest.mark.parametrize("left_by_last_run", [True, False])
+def test_a_restarted_daemon_is_unhealthy_until_startup_completes(
+    left_by_last_run: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # /tmp/alive outlives `docker restart` and a restart policy's restart
+    alive = tmp_path / "alive"
+    if left_by_last_run:
+        alive.touch()
+    _patch_run(monkeypatch, sigterm=False)
+    monkeypatch.setattr(main_mod, "HEARTBEAT_FILE", alive)
+    verdicts: list[int] = []
+
+    async def connect() -> None:
+        verdicts.append(await asyncio.to_thread(_probe, alive))
+        raise ConnectionError("broker down")
+
+    mqtt = MagicMock()
+    mqtt.connect = connect
+    mqtt.disconnect = AsyncMock()
+    monkeypatch.setattr(main_mod, "MqttClient", lambda **_k: mqtt)
+    with pytest.raises(SystemExit):
+        main_mod.main()
+    assert verdicts == [1]
