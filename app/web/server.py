@@ -16,6 +16,7 @@ from aiohttp.web_log import AccessLogger
 
 from app.device.device import Device
 from app.hass.router import HassRouter
+from app.health.check import PROBE_HEADER, PROBE_TOKEN
 from app.service.state_manager import StateManager
 
 # Typed application keys (aiohttp >=3.9): a str key raises NotAppKeyWarning and loses the value type.
@@ -352,12 +353,8 @@ class _AccessLog(AccessLogger):
     def log(
         self, request: web.BaseRequest, response: web.StreamResponse, time: float
     ) -> None:
-        heartbeat = (
-            request.remote == "127.0.0.1"
-            and request.path == "/api/devices"
-            and response.status == 200
-        )
-        if not heartbeat:
+        heartbeat = request.headers.get(PROBE_HEADER) == PROBE_TOKEN
+        if not (heartbeat and response.status == 200):
             super().log(request, response, time)
 
 

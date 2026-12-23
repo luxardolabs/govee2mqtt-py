@@ -19,7 +19,7 @@ from aiohttp import web
 
 import app.main as main_mod
 from app.hass.router import HassRouter
-from app.health.check import request_web_api
+from app.health.check import PROBE_HEADER, request_web_api
 from app.health.heartbeat import heartbeat
 from app.service.state_manager import StateManager
 from app.web.server import start_web_server
@@ -97,12 +97,13 @@ async def test_the_access_log_holds_requests_but_not_heartbeats(
             for _ in range(5):
                 await asyncio.to_thread(request_web_api, port)
             async with aiohttp.ClientSession() as browser:
-                url = f"http://127.0.0.1:{port}/api/device/x/power/on"
-                async with browser.post(url, json={}) as resp:
-                    assert resp.status != 200
+                # a browser behind a proxy on this host also arrives from 127.0.0.1
+                url = f"http://127.0.0.1:{port}/api/devices"
+                async with browser.get(url, headers={PROBE_HEADER: "guess"}) as resp:
+                    assert resp.status == 200
     lines = [r.getMessage() for r in caplog.records if r.name == "aiohttp.access"]
     assert len(lines) == 1, lines
-    assert "POST /api/device/x/power/on" in lines[0]
+    assert "GET /api/devices" in lines[0]
 
 
 @pytest.mark.parametrize("hosts", ["", "govee.lan", "*", "http://x:1", " , "])
