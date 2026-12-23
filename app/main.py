@@ -15,6 +15,7 @@ from app.config import Config
 from app.core.logging_config import configure_logging
 from app.hass.mqtt_client import MqttClient
 from app.hass.router import HASS_REGISTER_DELAY, HassRouter
+from app.health.heartbeat import heartbeat
 from app.iot_api.client import (
     IotClient,
     download_amazon_root_ca,
@@ -360,6 +361,9 @@ async def run() -> None:
             assets_path,
             config.http_allowed_hosts,
         )
+
+        # Startup is complete: from here the container healthcheck reads this process as alive.
+        tasks.append(asyncio.create_task(heartbeat()))
 
         # Wait for startup to settle, then register
         logger.info(

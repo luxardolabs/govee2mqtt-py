@@ -1,9 +1,9 @@
-"""Container healthcheck: exits 0 when the running daemon's web API answers.
+"""Manual probe: exits 0 when the running daemon's web API answers.
 
 The daemon always starts its aiohttp server on GOVEE_HTTP_PORT (app/main.py, `start_web_server`),
 after the MQTT connection and device discovery have succeeded, so a 200 from `/api/devices` on
-the loopback interface means the process is up and past startup. Run as `python -m app.health.check`
-(the Dockerfile HEALTHCHECK).
+the loopback interface means the process is up and past startup. Run by hand as
+`python -m app.health.check`; the Dockerfile HEALTHCHECK reads the heartbeat (heartbeat.py) instead.
 """
 
 import sys

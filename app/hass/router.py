@@ -974,6 +974,7 @@ class HassRouter:
         for task in tasks:
             if task is not None and not task.done():
                 task.cancel()
+                # swallowed-exceptions: the cancellation requested on the line above, not a failure
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
 

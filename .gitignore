@@ -38,3 +38,6 @@ Makefile.local
 
 # /adversarial-audit run reproductions (local cache, never committed)
 /.adversarial-audit/
+
+# Claude Code hook session state (luxarch --emit hooks)
+.claude/.adversarial-rounds.json

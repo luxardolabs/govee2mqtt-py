@@ -13,7 +13,7 @@ RUN poetry install --only main --no-root && rm -rf "$POETRY_CACHE_DIR"
 COPY app/ app/
 RUN pip --python /app/.venv/bin/python install --no-cache-dir --no-deps .
 
-# ── builder-dev: + the dev extras (pytest, pytest-asyncio, pytest-aiohttp, coverage), from the same lock
+# ── builder-dev: + the dev extras (pytest, pytest-asyncio, pytest-aiohttp, pytest-xdist, coverage), from the same lock
 FROM builder AS builder-dev
 RUN poetry install --only main --extras dev --no-root && rm -rf "$POETRY_CACHE_DIR"
 
@@ -28,7 +28,9 @@ LABEL org.opencontainers.image.version=$BUILD_VERSION \
       org.opencontainers.image.created=$BUILD_TIMESTAMP \
       org.opencontainers.image.source="https://github.com/luxardolabs/govee2mqtt-py"
 
-# The base image's OS packages, upgraded to their current security fixes.
+# The base image's OS packages, upgraded to their current security fixes. The image block passes
+# today's UTC date, so the build cache serves this layer for at most a day.
+ARG OS_UPGRADE_DATE
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd -r govee && useradd -r -g govee -d /app govee
@@ -41,10 +43,14 @@ COPY --from=builder /app/.venv /app/.venv
 # nothing imports, stays in the base image).
 RUN /app/.venv/bin/python -m pip uninstall -y pip && python -m pip uninstall -y pip
 COPY assets/ assets/
+COPY scripts/healthcheck.py scripts/healthcheck.py
 ENV PATH="/app/.venv/bin:$PATH"
 
 RUN mkdir -p /data && chown govee:govee /data
 VOLUME /data
+
+# Bytecode is compiled here because the runtime user cannot write __pycache__.
+RUN python -m compileall -q -j 0 $(python -c 'import sysconfig; p = sysconfig.get_paths(); print(p["stdlib"], p["purelib"])') || true; python -m compileall -q -j 0 /app
 
 USER govee
 
@@ -52,8 +58,9 @@ ENV GOVEE_CACHE_DIR=/data
 
 EXPOSE 8056
 
+# The daemon touches /tmp/alive every 15 s once startup is complete (app/health/heartbeat.py).
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
-    CMD ["python", "-m", "app.health.check"]
+    CMD ["python", "-I", "-S", "/app/scripts/healthcheck.py", "alive", "/tmp/alive", "60"]
 
 ENTRYPOINT ["python", "-m", "app.main"]
 

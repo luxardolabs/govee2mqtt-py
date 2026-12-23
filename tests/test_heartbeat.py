@@ -1,0 +1,93 @@
+"""The container healthcheck passes while the daemon's event loop beats, and fails when it stops."""
+
+import asyncio
+import contextlib
+import logging
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from app.health.heartbeat import HEARTBEAT_FILE, HEARTBEAT_INTERVAL, heartbeat
+
+_ROOT = Path(__file__).resolve().parent.parent
+_SCRIPT = _ROOT / "scripts" / "healthcheck.py"
+
+
+def _probe(path: Path, max_age: str = "60") -> int:
+    """Run the probe as the HEALTHCHECK does; return its exit code."""
+    return subprocess.run(
+        [sys.executable, "-I", "-S", str(_SCRIPT), "alive", str(path), max_age],
+        check=False,
+        capture_output=True,
+    ).returncode
+
+
+async def _stop(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+def _touched_since(path: Path, moment: float) -> bool:
+    return path.exists() and path.stat().st_mtime > moment
+
+
+async def _until_touched(path: Path, since: float = 0) -> None:
+    async with asyncio.timeout(5):
+        while not _touched_since(path, since):
+            await asyncio.sleep(0.01)
+
+
+async def test_a_beating_daemon_is_healthy(tmp_path: Path) -> None:
+    alive = tmp_path / "alive"
+    task = asyncio.create_task(heartbeat(alive, interval=0.01))
+    try:
+        await _until_touched(alive)
+        assert await asyncio.to_thread(_probe, alive) == 0
+    finally:
+        await _stop(task)
+
+
+async def test_each_beat_renews_the_file(tmp_path: Path) -> None:
+    alive = tmp_path / "alive"
+    alive.touch()
+    stale = time.time() - 3600
+    os.utime(alive, (stale, stale))
+    assert await asyncio.to_thread(_probe, alive) == 1
+    task = asyncio.create_task(heartbeat(alive, interval=0.01))
+    try:
+        await _until_touched(alive, since=stale + 1)
+        assert await asyncio.to_thread(_probe, alive) == 0
+    finally:
+        await _stop(task)
+
+
+def test_a_daemon_that_never_finished_startup_is_unhealthy(tmp_path: Path) -> None:
+    assert _probe(tmp_path / "alive") == 1
+
+
+async def test_an_unwritable_heartbeat_is_logged_and_retried(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    alive = tmp_path / "missing" / "alive"
+    with caplog.at_level(logging.WARNING, logger="app.health.heartbeat"):
+        task = asyncio.create_task(heartbeat(alive, interval=0.01))
+        try:
+            async with asyncio.timeout(5):
+                while not caplog.records:
+                    await asyncio.sleep(0.01)
+            assert str(alive) in caplog.records[0].getMessage()
+            alive.parent.mkdir()
+            await _until_touched(alive)
+        finally:
+            await _stop(task)
+
+
+def test_the_healthcheck_allows_several_missed_beats() -> None:
+    # the image's HEALTHCHECK reads HEARTBEAT_FILE with a limit of 60 seconds
+    assert str(HEARTBEAT_FILE) == "/tmp/alive"
+    assert HEARTBEAT_INTERVAL * 3 < 60

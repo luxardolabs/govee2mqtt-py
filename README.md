@@ -159,7 +159,8 @@ app/
 │   ├── temperature.py       # Temperature number entity
 │   └── work_mode.py         # Work mode parser
 ├── health/                  # Container healthcheck
-│   └── check.py             # python -m app.health.check (Dockerfile HEALTHCHECK)
+│   ├── heartbeat.py         # Touches /tmp/alive; scripts/healthcheck.py reads it (Dockerfile HEALTHCHECK)
+│   └── check.py             # python -m app.health.check: probe the web API by hand
 └── web/                     # Web UI
     └── server.py            # aiohttp REST API + static serving
 ```

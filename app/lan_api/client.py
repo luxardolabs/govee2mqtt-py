@@ -206,7 +206,7 @@ class LanClient:
             try:
                 self._sender_sock.sendto(msg, (target, SCAN_PORT))
             except OSError as exc:
-                logger.debug("Failed to send scan to %s: %s", target, exc)
+                logger.warning("Failed to send scan to %s: %s", target, exc)
 
     @staticmethod
     def _get_broadcast_addresses() -> list[str]:
@@ -226,6 +226,7 @@ class LanClient:
                 iface_name = buf[i : i + 16].tobytes().split(b"\0", 1)[0].decode()
                 if iface_name == "lo":
                     continue
+                # swallowed-exceptions: an interface with no broadcast address (a tunnel) is not a scan target
                 with contextlib.suppress(OSError):
                     ifreq = struct.pack("256s", iface_name.encode())
                     brdaddr = fcntl.ioctl(sock.fileno(), 0x8919, ifreq)
@@ -285,6 +286,7 @@ class LanClient:
             return
 
         for queue in self._scan_waiters.get(sender_ip, []):
+            # swallowed-exceptions: a full queue means this waiter already holds an answer
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(lan_dev.device)
 
@@ -415,6 +417,7 @@ class LanClient:
             logger.debug("Ignoring malformed devStatus from %s: %s", sender_ip, exc)
             return
         for queue in queues:
+            # swallowed-exceptions: a full queue means this waiter already holds an answer
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(status)
 

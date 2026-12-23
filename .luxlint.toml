@@ -1,12 +1,12 @@
 # luxlint key — committed. Per-repo facts only; the ruff/mypy config is the fleet's (--doc ONBOARDING).
 [source]
-paths = ["app", "tests", "lan_scan.py"]
+paths = ["app", "scripts", "tests", "lan_scan.py"]
 
 [python]
 target = "py314"   # what the shipped image runs (Dockerfile: python:3.14-slim) — a fact, not a choice
 
 [test]
-coverage_min = 75   # measured by `make test` 2026-11-19: TOTAL 75.20% (branch). Ratchets UP only.
+coverage_min = 78   # measured by `make test` 2026-12-23: TOTAL 78.78% (branch). Ratchets UP only.
 
 [js]
 paths = ["assets"]       # layout exception: app/web/server.py serves the web UI from assets/
