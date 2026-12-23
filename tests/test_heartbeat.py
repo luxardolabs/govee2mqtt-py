@@ -8,10 +8,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
+import app.main as main_mod
 from app.health.heartbeat import HEARTBEAT_FILE, HEARTBEAT_INTERVAL, heartbeat
+from tests.test_shutdown_and_read_ordering import _patch_run
 
 _ROOT = Path(__file__).resolve().parent.parent
 _SCRIPT = _ROOT / "scripts" / "healthcheck.py"
@@ -91,3 +94,22 @@ def test_the_healthcheck_allows_several_missed_beats() -> None:
     # the image's HEALTHCHECK reads HEARTBEAT_FILE with a limit of 60 seconds
     assert str(HEARTBEAT_FILE) == "/tmp/alive"
     assert HEARTBEAT_INTERVAL * 3 < 60
+
+
+def test_the_daemon_beats_once_its_web_server_is_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_run(monkeypatch, sigterm=False)
+    started: list[str] = []
+
+    async def web_server(*_args: object) -> AsyncMock:
+        started.append("web server")
+        return AsyncMock()
+
+    async def beat() -> None:
+        started.append("heartbeat")
+
+    monkeypatch.setattr(main_mod, "start_web_server", web_server)
+    monkeypatch.setattr(main_mod, "heartbeat", beat)
+    main_mod.main()
+    assert started == ["web server", "heartbeat"]
