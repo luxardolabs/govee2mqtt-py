@@ -15,26 +15,25 @@ from app.config import _get_config
 _TIMEOUT_SECONDS = 5
 
 
-def web_api_failure() -> str | None:
-    """Request the local web API; return why it did not answer, or None when it did."""
+def request_web_api() -> None:
+    """Request the local web API; raise OSError or HTTPException when it does not answer 200."""
     port = int(_get_config("GOVEE_HTTP_PORT", "8056") or "8056")
+    # never through a proxy: HTTP_PROXY in the container would route this loopback probe away
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     url = f"http://127.0.0.1:{port}/api/devices"
-    try:
-        # never through a proxy: HTTP_PROXY in the container would route this loopback probe away
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(url, timeout=_TIMEOUT_SECONDS) as resp:
-            return None if resp.status == 200 else f"{url}: status {resp.status}"
-    except (OSError, http.client.HTTPException) as exc:
-        return f"{url}: {exc}"
+    with opener.open(url, timeout=_TIMEOUT_SECONDS) as resp:
+        if resp.status != 200:
+            raise http.client.HTTPException(f"status {resp.status}")
 
 
 def main() -> int:
     """Probe the local web API; return the process exit code (0 healthy, 1 not)."""
-    failure = web_api_failure()
-    if failure is None:
-        return 0
-    sys.stderr.write(f"unhealthy: {failure}\n")
-    return 1
+    try:
+        request_web_api()
+    except (OSError, http.client.HTTPException) as exc:
+        sys.stderr.write(f"unhealthy: {exc}\n")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

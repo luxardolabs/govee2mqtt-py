@@ -6,10 +6,11 @@ own web API answers, so a stopped loop or an unreachable web server reads as unh
 """
 
 import asyncio
+import http.client
 import logging
 from pathlib import Path
 
-from app.health.check import web_api_failure
+from app.health.check import request_web_api
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +29,10 @@ async def clear_heartbeat(path: Path) -> None:
 async def heartbeat(path: Path, interval: float = HEARTBEAT_INTERVAL) -> None:
     """Every `interval` seconds until cancelled, touch `path` if the web API answers."""
     while True:
-        failure = await asyncio.to_thread(web_api_failure)
-        if failure is not None:
-            logger.warning("No heartbeat: the web API did not answer: %s", failure)
+        try:
+            await asyncio.to_thread(request_web_api)
+        except (OSError, http.client.HTTPException) as exc:
+            logger.warning("No heartbeat: the web API did not answer: %s", exc)
         else:
             try:
                 await asyncio.to_thread(path.touch)

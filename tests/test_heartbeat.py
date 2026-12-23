@@ -31,10 +31,15 @@ def _probe(path: Path, max_age: str = "60") -> int:
 
 
 @pytest.fixture(autouse=True)
-def web_api(monkeypatch: pytest.MonkeyPatch) -> dict[str, str | None]:
+def web_api(monkeypatch: pytest.MonkeyPatch) -> dict[str, OSError | None]:
     """The web API as the heartbeat sees it: it answers until a test sets a failure."""
-    state: dict[str, str | None] = {"failure": None}
-    monkeypatch.setattr(heartbeat_mod, "web_api_failure", lambda: state["failure"])
+    state: dict[str, OSError | None] = {"failure": None}
+
+    def request() -> None:
+        if state["failure"] is not None:
+            raise state["failure"]
+
+    monkeypatch.setattr(heartbeat_mod, "request_web_api", request)
     return state
 
 
@@ -125,10 +130,10 @@ def test_the_daemon_beats_once_its_web_server_is_up(
 
 
 async def test_no_beat_while_the_web_api_does_not_answer(
-    tmp_path: Path, web_api: dict[str, str | None], caplog: pytest.LogCaptureFixture
+    tmp_path: Path, web_api: dict[str, OSError | None], caplog: pytest.LogCaptureFixture
 ) -> None:
     alive = tmp_path / "alive"
-    web_api["failure"] = "too many open files"
+    web_api["failure"] = OSError(24, "too many open files")
     with caplog.at_level(logging.WARNING, logger="app.health.heartbeat"):
         task = asyncio.create_task(heartbeat(alive, interval=0.01))
         try:

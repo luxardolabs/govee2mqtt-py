@@ -95,8 +95,8 @@ class LanClient:
         self._on_device_discovered: OnDeviceDiscovered | None = None
         self._known_devices: dict[str, LanDevice] = {}  # device_id -> LanDevice
         self._backoff = _INITIAL_BACKOFF
-        # Scan targets whose last send failed: target -> the error
-        self._scan_failures: dict[str, str] = {}
+        # Scan targets whose last send failed: target -> the errno
+        self._scan_failures: dict[str, int | None] = {}
 
         # Status response multiplexing: device_ip -> Queue of LanDeviceStatus
         # Every query waiting on an IP gets each status that IP sends.
@@ -215,14 +215,10 @@ class LanClient:
 
     def _note_scan_failure(self, target: str, exc: OSError) -> None:
         """Warn when a target starts failing or fails differently; scans repeat every few seconds."""
-        reason = str(exc)
-        level = (
-            logging.DEBUG
-            if self._scan_failures.get(target) == reason
-            else logging.WARNING
-        )
-        self._scan_failures[target] = reason
-        logger.log(level, "Failed to send scan to %s: %s", target, reason)
+        repeated = self._scan_failures.get(target, 0) == exc.errno
+        self._scan_failures[target] = exc.errno
+        level = logging.DEBUG if repeated else logging.WARNING
+        logger.log(level, "Failed to send scan to %s: %s", target, exc)
 
     @staticmethod
     def _get_broadcast_addresses() -> list[str]:
