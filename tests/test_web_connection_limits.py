@@ -3,7 +3,6 @@
 import asyncio
 import contextlib
 import logging
-import socket
 from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -27,13 +26,6 @@ REQUEST = b"GET /api/devices HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
 ATTACKER = "127.0.0.2"
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port: int = s.getsockname()[1]
-        return port
-
-
 @pytest.fixture(autouse=True)
 def lan_attacker(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hold ATTACKER to a LAN host's limit: a test can connect only from loopback addresses."""
@@ -47,12 +39,11 @@ def lan_attacker(monkeypatch: pytest.MonkeyPatch) -> None:
 async def port() -> AsyncIterator[int]:
     sm = MagicMock(spec=StateManager)
     sm.all_devices.return_value = []
-    number = _free_port()
     runner = await start_web_server(
-        sm, MagicMock(spec=HassRouter), number, Path("/nonexistent")
+        sm, MagicMock(spec=HassRouter), 0, Path("/nonexistent")
     )
     try:
-        yield number
+        yield runner.addresses[0][1]
     finally:
         await runner.cleanup()
 
