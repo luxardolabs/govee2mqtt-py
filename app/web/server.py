@@ -76,8 +76,10 @@ def parse_color_hex(hex_str: str) -> tuple[int, int, int]:
     Raises ValueError on invalid input.
     """
     hex_str = hex_str.lstrip("#")
-    if not re.fullmatch(r"[0-9a-fA-F]{6}", hex_str):
+    if len(hex_str) != 6:
         raise ValueError(f"Invalid hex color: must be 6 hex digits, got '{hex_str}'")
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", hex_str):
+        raise ValueError(f"Invalid hex color: '{hex_str}' contains non-hex characters")
     r, g, b = bytes.fromhex(hex_str)
     return r, g, b
 

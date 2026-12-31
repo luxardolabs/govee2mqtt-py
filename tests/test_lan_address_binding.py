@@ -36,8 +36,8 @@ LATE_ID, LATE_IP = (
 )  # account light, powers on late
 ATTACKER = "10.0.0.66"
 SKU = "H6072"
-IDENTITY = 0.05  # identity-check and first-status wait in these tests, in seconds
-SETTLE = 0.3  # long enough for one decision: two identity checks and a status probe
+IDENTITY = 0.2  # identity-check and first-status wait in these tests, in seconds
+SETTLE = 0.7  # long enough for one decision: two identity checks and a status probe
 
 
 def _info(
@@ -95,7 +95,8 @@ class FakeLan:
     async def reply(self, dev: str, sender: str, sku: str = SKU) -> None:
         """A scan reply naming *dev* arrives from *sender*; wait for the decision."""
         self.send(dev, sender, sku)
-        await asyncio.sleep(SETTLE)
+        while deciding := list(self.lan._scan_tasks):
+            await asyncio.gather(*deciding)
 
     def ip_of(self, dev: str) -> str | None:
         device = self.sm.get_device_by_id(dev)

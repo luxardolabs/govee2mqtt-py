@@ -14,6 +14,7 @@ import app.main as main_mod
 import app.service.state_manager as sm_mod
 from app.config import Config
 from app.core.color import DeviceColor
+from app.device.device import CLOUD_SETTLE_TIME
 from app.hass.light import MAX_SEGMENTS, get_segment_range
 from app.hass.router import HassRouter
 from app.lan_api.client import LanClient
@@ -187,7 +188,7 @@ async def test_a_switch_command_shows_at_once_and_is_checked_after_the_cloud_set
     await rig.settle()
     assert rig.last(SWITCH_STATE) == "OFF"
     assert await rig.sm.read_due_switches() == []  # the cloud may still say ON
-    rig.sm._switch_read_due[LAMP] -= sm_mod.CLOUD_SETTLE_TIME.total_seconds()
+    rig.sm._switch_read_due[LAMP] -= CLOUD_SETTLE_TIME.total_seconds()
     assert len(await rig.sm.read_due_switches()) == 1
 
 
