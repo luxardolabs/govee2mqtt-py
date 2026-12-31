@@ -78,3 +78,21 @@ async def test_healthy_even_when_a_proxy_is_configured(
         assert proc.returncode == 0, err.decode()
     finally:
         await runner.cleanup()
+
+
+async def test_unhealthy_when_the_api_answers_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def devices(_request: web.Request) -> web.Response:
+        raise web.HTTPInternalServerError
+
+    app = web.Application()
+    app.router.add_get("/api/devices", devices)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 0).start()
+    monkeypatch.setenv("GOVEE_HTTP_PORT", str(runner.addresses[0][1]))
+    try:
+        assert await asyncio.to_thread(check.main) == 1
+    finally:
+        await runner.cleanup()

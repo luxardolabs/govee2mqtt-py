@@ -3,11 +3,14 @@
 import asyncio
 import contextlib
 import logging
+import socket
+import struct
 from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from aiohttp import web
 
 import app.web.connection_limit as limit_mod
 import app.web.server as server_mod
@@ -17,7 +20,8 @@ from app.service.state_manager import StateManager
 from app.web.connection_limit import (
     MAX_CONNECTIONS_PER_ADDRESS,
     MAX_LOOPBACK_CONNECTIONS,
-    MAX_WAITING_COMMANDS,
+    MAX_WAITING_DEVICE_REQUESTS,
+    LimitedTCPSite,
 )
 from app.web.server import start_web_server
 
@@ -25,6 +29,7 @@ Connection = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
 REQUEST = b"GET /api/devices HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
 ATTACKER = "127.0.0.3"
+SCENES = b"GET /api/device/x/scenes HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
 COMMAND = (
     b"POST /api/device/x/power/on HTTP/1.1\r\nHost: 127.0.0.1\r\n"
     b"Content-Type: application/json\r\nContent-Length: 0\r\n\r\n"
@@ -55,6 +60,7 @@ async def port(finish_commands: asyncio.Event) -> AsyncIterator[int]:
     sm = MagicMock(spec=StateManager)
     sm.all_devices.return_value = []
     sm.device_power_on.side_effect = power
+    sm.api_client.list_scene_names.side_effect = power
     runner = await start_web_server(
         sm, MagicMock(spec=HassRouter), 0, Path("/nonexistent")
     )
@@ -77,6 +83,11 @@ async def _connected(
         await asyncio.open_connection("127.0.0.1", port, local_addr=(source, 0))
         for _ in range(count)
     ]
+    for _, writer in connections:
+        # closed with a reset: a port left in TIME_WAIT is lost to the other tests for a minute
+        writer.get_extra_info("socket").setsockopt(
+            socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+        )
     try:
         yield connections
     finally:
@@ -173,11 +184,13 @@ async def test_a_flood_is_logged_once(
     ]
 
 
-async def _send_and_leave(port: int, count: int, source: str) -> None:
-    """`count` clients that each send a device command and disconnect without its answer."""
+async def _send_and_leave(
+    port: int, count: int, source: str, request: bytes = COMMAND
+) -> None:
+    """`count` clients that each send a device request and disconnect without its answer."""
     async with _connected(port, count, source) as clients:
         for _, writer in clients:
-            writer.write(COMMAND)
+            writer.write(request)
         await asyncio.sleep(0.1)
     await asyncio.sleep(0.1)
 
@@ -190,16 +203,17 @@ async def test_clients_that_left_do_not_count_while_their_commands_wait(
         assert await _status(connection) == b"200"
 
 
-async def test_an_address_with_the_most_commands_waiting_gets_503_for_more(
-    port: int, finish_commands: asyncio.Event
+@pytest.mark.parametrize("waiting", [COMMAND, SCENES], ids=["command", "scenes"])
+async def test_an_address_with_the_most_requests_waiting_gets_503_for_more(
+    port: int, finish_commands: asyncio.Event, waiting: bytes
 ) -> None:
     async def answer(source: str) -> bytes:
         async with _connected(port, 1, source) as [(reader, writer)]:
-            writer.write(COMMAND)
+            writer.write(waiting)
             async with asyncio.timeout(1):
                 return (await reader.readline()).split(b" ")[1]
 
-    await _send_and_leave(port, MAX_WAITING_COMMANDS, ATTACKER)
+    await _send_and_leave(port, MAX_WAITING_DEVICE_REQUESTS, ATTACKER, waiting)
     assert await answer(ATTACKER) == b"503"
     with pytest.raises(TimeoutError):  # accepted: it waits like the rest
         await answer("127.0.0.1")
@@ -222,7 +236,23 @@ def test_the_limits_fit_the_page_and_the_file_descriptors() -> None:
     assert page_refresh < limit_mod.IDLE_CONNECTION_SECONDS <= 10
     assert limit_mod._limit("192.168.1.20") == MAX_CONNECTIONS_PER_ADDRESS <= 32
     # each may hold a socket and a static file, of the usual 1024 descriptors
-    assert limit_mod._limit("127.0.0.1") * 2 <= 1024 // 2
+    assert limit_mod._limit("127.0.0.1") == MAX_LOOPBACK_CONNECTIONS == 1024 // 4
+
+
+def test_a_closing_connection_counts_until_its_socket_is_closed() -> None:
+    """One whose client does not read its answer is closing, and holds its descriptor."""
+    site = LimitedTCPSite(MagicMock(spec=web.AppRunner), "0.0.0.0", 0)
+    ours, theirs = socket.socketpair()
+    connection = MagicMock(spec=asyncio.Transport)
+    connection.is_closing.return_value = True
+    connection.get_extra_info.side_effect = {
+        "peername": ("192.168.1.20", 5000),
+        "socket": ours,
+    }.get
+    with theirs, ours:
+        assert all(site.admit(connection) for _ in range(MAX_CONNECTIONS_PER_ADDRESS))
+        assert not site.admit(connection)
+    assert site.admit(connection)
 
 
 async def test_a_compressed_request_body_is_not_inflated(port: int) -> None:

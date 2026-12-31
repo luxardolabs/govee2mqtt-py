@@ -2,7 +2,8 @@
 
 The web UI has no login, so any LAN host can connect. Each connection costs a file descriptor
 that the LAN, IoT and MQTT clients need too, so an idle one is closed and an address holds only
-so many at once. A device command outlives its connection, so those are bounded by themselves.
+so many at once. A request about a device can outlive its connection while it waits for the
+device or the Govee cloud, so those are bounded by themselves.
 """
 
 from __future__ import annotations
@@ -31,9 +32,9 @@ MAX_CONNECTIONS_PER_ADDRESS = 32
 # usual 1024 file descriptors.
 MAX_LOOPBACK_CONNECTIONS = 256
 
-# Device commands one address may have waiting. They run one at a time per device, and go on
-# after their client has disconnected, so the limits on connections do not bound them.
-MAX_WAITING_COMMANDS = 32
+# Requests about a device (a command, its scenes) one address may have waiting. They go on after
+# their client has disconnected, so the limits on connections do not bound them.
+MAX_WAITING_DEVICE_REQUESTS = 32
 
 # Refusals are logged at most this often: a flood of connections must not become a flood of logs.
 _REFUSAL_LOG_SECONDS = 60.0
@@ -46,8 +47,8 @@ def _limit(address: str) -> int:
     return MAX_CONNECTIONS_PER_ADDRESS
 
 
-def limit_waiting_commands() -> Callable[..., Awaitable[web.StreamResponse]]:
-    """Refuse a device command from an address that already has the maximum waiting."""
+def limit_waiting_device_requests() -> Callable[..., Awaitable[web.StreamResponse]]:
+    """Refuse a request about a device from an address that has the maximum waiting."""
     waiting: Counter[str] = Counter()
 
     @web.middleware
@@ -55,11 +56,11 @@ def limit_waiting_commands() -> Callable[..., Awaitable[web.StreamResponse]]:
         request: web.Request,
         handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
     ) -> web.StreamResponse:
-        if request.method != "POST":
+        if "id" not in request.match_info:  # only the device routes have one
             return await handler(request)
         address = request.remote or ""
-        if waiting[address] >= MAX_WAITING_COMMANDS:
-            raise web.HTTPServiceUnavailable(text="too many commands waiting")
+        if waiting[address] >= MAX_WAITING_DEVICE_REQUESTS:
+            raise web.HTTPServiceUnavailable(text="too many device requests waiting")
         waiting[address] += 1
         try:
             return await handler(request)
