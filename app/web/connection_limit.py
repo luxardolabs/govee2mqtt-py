@@ -23,8 +23,20 @@ IDLE_CONNECTION_SECONDS = 10.0
 # A browser opens at most 6 connections to a host. A reverse proxy's clients share its address.
 MAX_CONNECTIONS_PER_ADDRESS = 32
 
+# A reverse proxy on this machine and the daemon's own heartbeat share the loopback address, which
+# no other host can connect from. Its limit leaves the heartbeat room beside the proxy's clients,
+# and half of the usual 1024 file descriptors to everything else.
+MAX_LOOPBACK_CONNECTIONS = 512
+
 # Refusals are logged at most this often: a flood of connections must not become a flood of logs.
 _REFUSAL_LOG_SECONDS = 60.0
+
+
+def _limit(address: str) -> int:
+    """How many connections `address`, an IPv4 peer, may hold at once."""
+    if address.startswith("127."):
+        return MAX_LOOPBACK_CONNECTIONS
+    return MAX_CONNECTIONS_PER_ADDRESS
 
 
 class LimitedTCPSite(web.BaseSite):
@@ -51,14 +63,14 @@ class LimitedTCPSite(web.BaseSite):
             lambda: _Admission(self, server), self._host, self._port, backlog=128
         )
 
-    def log_refusal(self, address: str) -> None:
+    def log_refusal(self, address: str, held: int) -> None:
         now = time.monotonic()
         if now >= self._next_refusal_log:
             self._next_refusal_log = now + _REFUSAL_LOG_SECONDS
             logger.warning(
                 "Refused a connection from %s: it already holds %d",
                 address,
-                MAX_CONNECTIONS_PER_ADDRESS,
+                held,
             )
 
 
@@ -78,8 +90,8 @@ class _Admission(asyncio.Protocol):
             for other in self._server.connections
             if other.peername and other.peername[0] == address
         )
-        if held >= MAX_CONNECTIONS_PER_ADDRESS:
-            self._site.log_refusal(address)
+        if held >= _limit(address):
+            self._site.log_refusal(address, held)
             connection.abort()
             return
         handler = self._server()

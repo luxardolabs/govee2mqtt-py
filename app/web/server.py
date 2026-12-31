@@ -375,6 +375,8 @@ async def start_web_server(
         shutdown_timeout=WEB_SHUTDOWN_TIMEOUT,
         access_log_class=_AccessLog,
         keepalive_timeout=IDLE_CONNECTION_SECONDS,
+        # No handler reads a request body, and a small compressed one can inflate to gigabytes.
+        auto_decompress=False,
     )
     await runner.setup()
     site = LimitedTCPSite(runner, "0.0.0.0", port)

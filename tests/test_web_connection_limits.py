@@ -15,7 +15,10 @@ import app.web.server as server_mod
 from app.hass.router import HassRouter
 from app.health.check import request_web_api
 from app.service.state_manager import StateManager
-from app.web.connection_limit import MAX_CONNECTIONS_PER_ADDRESS
+from app.web.connection_limit import (
+    MAX_CONNECTIONS_PER_ADDRESS,
+    MAX_LOOPBACK_CONNECTIONS,
+)
 from app.web.server import start_web_server
 
 Connection = tuple[asyncio.StreamReader, asyncio.StreamWriter]
@@ -29,6 +32,15 @@ def _free_port() -> int:
         s.bind(("127.0.0.1", 0))
         port: int = s.getsockname()[1]
         return port
+
+
+@pytest.fixture(autouse=True)
+def lan_attacker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold ATTACKER to a LAN host's limit: a test can connect only from loopback addresses."""
+    real = limit_mod._limit
+    monkeypatch.setattr(
+        limit_mod, "_limit", lambda a: real("192.0.2.1" if a == ATTACKER else a)
+    )
 
 
 @pytest.fixture
@@ -152,3 +164,30 @@ async def test_a_flood_is_logged_once(
         f"Refused a connection from {ATTACKER}: it already holds "
         f"{MAX_CONNECTIONS_PER_ADDRESS}"
     ]
+
+
+async def test_a_proxy_on_this_machine_leaves_the_heartbeat_room(port: int) -> None:
+    async with _connected(port, MAX_CONNECTIONS_PER_ADDRESS + 1):
+        await asyncio.to_thread(request_web_api, port)
+
+
+def test_the_loopback_limit_leaves_file_descriptors_to_the_other_clients() -> None:
+    assert limit_mod._limit("127.0.0.1") == MAX_LOOPBACK_CONNECTIONS <= 1024 // 2
+    assert limit_mod._limit("192.168.1.20") == MAX_CONNECTIONS_PER_ADDRESS
+
+
+async def test_a_compressed_request_body_is_not_inflated(port: int) -> None:
+    """A body that is not valid deflate data is skipped like any other: nothing inflates it."""
+    async with _connected(port, 1) as [connection]:
+        reader, writer = connection
+        writer.write(
+            b"POST /api/devices HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            b"Content-Type: application/json\r\nContent-Encoding: deflate\r\n"
+            b"Content-Length: 64\r\n\r\n" + b"\xff" * 64
+        )
+        async with asyncio.timeout(5):
+            head = await reader.readuntil(b"\r\n\r\n")
+            assert b" 405 " in head
+            length = int(head.lower().split(b"content-length: ")[1].split(b"\r\n")[0])
+            await reader.readexactly(length)
+        assert await _status(connection) == b"200"
