@@ -254,10 +254,23 @@ class Device:
         self.last_iot_device_status_update = datetime.now(UTC)
         self._clear_scene_if_color_changed()
 
-    def apply_iot_packet(self, packet: IotStatePacket) -> None:
-        """Apply an IoT push to the latest known state: a push may carry only what changed."""
+    def is_known(self) -> bool:
+        """Whether its state has been read: a cloud answer may leave a light's power empty."""
         state = self.device_state()
-        base = self.iot_device_status
+        if state is None:
+            return False
+        return state.light_on is not None or self.device_type() != DeviceType.LIGHT
+
+    def apply_iot_packet(self, packet: IotStatePacket) -> bool:
+        """Apply an IoT push to the latest known state: a push may carry only what changed.
+
+        Returns False, changing nothing, for one that says nothing about the light, or too
+        little about a light not read yet.
+        """
+        state = self.device_state() if self.is_known() else None
+        if not packet.has_light_value() or (state is None and not packet.is_complete()):
+            return False
+        base = None
         if state is not None:
             base = IotDeviceStatus(
                 on=state.on if state.light_on is None else state.light_on,
@@ -266,6 +279,7 @@ class Device:
                 color_temperature_kelvin=state.kelvin,
             )
         self.set_iot_device_status(merge_iot_state(base, packet))
+        return True
 
     @property
     def has_lan(self) -> bool:

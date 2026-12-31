@@ -27,6 +27,10 @@ from app.platform_api.models import (
 logger = logging.getLogger(__name__)
 
 
+class GoveeListRefusedError(Exception):
+    """The cloud answered the device list with HTTP 200 and an error code in the body."""
+
+
 class GoveeCommandRefusedError(Exception):
     """The cloud answered a command with HTTP 200 and an error code in the body."""
 
@@ -100,6 +104,10 @@ class GoveeApiClient:
     async def get_devices(self) -> list[HttpDeviceInfo]:
         data = await self._get("/router/api/v1/user/devices")
         parsed = GetDevicesResponse.model_validate(data)
+        if parsed.code != 200:  # its list may be empty: that is not an empty account
+            raise GoveeListRefusedError(
+                f"Govee refused the device list: code {parsed.code}"
+            )
         entries = data.get("data")
         self.listed_device_ids = frozenset(
             str(entry.get("device"))

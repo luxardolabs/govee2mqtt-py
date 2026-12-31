@@ -94,6 +94,7 @@ class TestDeviceToJson:
         def mock_state() -> DeviceState:
             return DeviceState(
                 on=True,
+                light_on=True,
                 brightness=80,
                 color=DeviceColor(r=255, g=128, b=0),
                 kelvin=0,

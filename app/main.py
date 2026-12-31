@@ -281,7 +281,8 @@ async def start_iot_client(
         if device is None:
             return
 
-        device.apply_iot_packet(packet)
+        if not device.apply_iot_packet(packet):
+            return
         new_status = device.iot_device_status
         assert new_status is not None
         logger.debug(

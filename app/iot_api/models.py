@@ -32,6 +32,26 @@ class IotStatePacket:
     color: DeviceColor | None = None
     color_tem_in_kelvin: int | None = None
 
+    def has_light_value(self) -> bool:
+        """Whether it says anything about the light; an acknowledgment does not."""
+        return any(
+            value is not None
+            for value in (
+                self.on_off,
+                self.brightness,
+                self.color,
+                self.color_tem_in_kelvin,
+            )
+        )
+
+    def is_complete(self) -> bool:
+        """Whether it describes the light without anything known before it."""
+        return (
+            self.on_off is not None
+            and self.brightness is not None
+            and (self.color is not None or self.color_tem_in_kelvin is not None)
+        )
+
 
 def parse_iot_packet(payload: str) -> IotStatePacket | None:
     """Parse an IoT MQTT message payload into an IotStatePacket.
@@ -97,7 +117,7 @@ def merge_iot_state(
     Merge order (critical — matches Rust):
     1. Start from existing status or defaults
     2. Apply brightness → sets on=True if brightness != 0
-    3. Apply color → sets on=True
+    3. Apply color → sets on=True, and ends white mode unless a kelvin follows
     4. Apply colorTemInKelvin → sets on=True
     5. Apply onOff LAST (can override synthesized on=True)
     """
@@ -124,6 +144,7 @@ def merge_iot_state(
     # 2. Color (sets on=True)
     if packet.color is not None:
         status.color = packet.color
+        status.color_temperature_kelvin = 0  # a color ends white mode
         status.on = True
 
     # 3. Color temperature (sets on=True)

@@ -81,7 +81,7 @@ def build_light_discovery_config(
 def build_light_state_payload(device: Device) -> dict[str, Any] | None:
     """Build the HA state payload for a light entity, or None until the light is read."""
     state = device.device_state()
-    if state is None:
+    if state is None or not device.is_known():
         return None
 
     is_on = state.light_on if state.light_on is not None else state.on

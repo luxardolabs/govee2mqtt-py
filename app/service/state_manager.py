@@ -274,10 +274,11 @@ class StateManager:
                 assert self._iot_client is not None
                 assert device.undoc_device_topic is not None
                 await self._iot_client.request_status(device.undoc_device_topic)
-                if device.device_type() == DeviceType.LIGHT:
+                if device.device_type() == DeviceType.LIGHT and device.is_known():
                     device.set_last_polled()
                     return True  # IoT will push state asynchronously
-                # an IoT push holds only a light's state: read the rest from the cloud
+                # An IoT push holds only a light's state, and a light may never send a
+                # complete one: read an appliance, or a light not read yet, from the cloud.
             except Exception:
                 logger.warning(
                     "IoT poll failed for %s; falling back to the next transport",
@@ -367,7 +368,10 @@ class StateManager:
                 state = await self._api_client.get_device_state(info)
             except Exception as exc:
                 logger.warning("Failed to poll %s: %s", device, exc)
-                if switches_only:
+                if (
+                    switches_only
+                    and self._switch_read_due.get(device.id, 0.0) <= started
+                ):
                     self._switch_read_due[device.id] = loop.time() + SWITCH_READ_RETRY
                 return False
             device.set_http_device_state(state, switches_only=switches_only)

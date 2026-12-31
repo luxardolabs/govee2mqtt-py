@@ -77,7 +77,7 @@ async function apiCall(url, method = 'GET', timeoutMs = 0) {
     const init = method === 'GET' ? {} : {
       method, headers: { 'Content-Type': 'application/json' }, body: '{}',
     };
-    if (timeoutMs) init.signal = AbortSignal.timeout(timeoutMs);
+    if (timeoutMs && AbortSignal.timeout) init.signal = AbortSignal.timeout(timeoutMs);
     const resp = await fetch(url, init);
     if (!resp.ok) { console.error('API error:', resp.status); return null; }
     return await resp.json();
@@ -94,82 +94,70 @@ function deviceUrl(deviceId, suffix) {
   return '/api/device/' + encodeURIComponent(deviceId) + '/' + suffix;
 }
 
-// A command's values are shown at once, and kept over the 5 s refresh until the
-// bridge reports state read after the command (or OPTIMISTIC_MS pass), so the
-// row does not flick back to the value from before the command.
-const OPTIMISTIC_MS = 10000;
-// device id -> { changes, before (the values they replaced), at, since (the bridge's last
-// read before the command), pending (commands not answered yet) }
-const optimistic = new Map();
+// A command's values are shown at once, and held over the 5 s refresh until the bridge
+// reports state read after the command, or HOLD_MS pass after its answer, so the row does not
+// flick back to the value from before it. Each command holds its own values: a refused one
+// takes back nothing that another set. device.reported is what the bridge said, device.state
+// what the page shows.
+const HOLD_MS = 10000;
+const ANSWER_MS = 90000;  // the bridge gives a cloud call 60 s
+// device id -> [{ changes, answered (when, or 0), sent, since (the bridge's last read then) }]
+const holds = new Map();
 
-function optimisticUpdate(deviceId, changes) {
+function isHeld(hold, updated) {
+  if (!hold.answered) return Date.now() - hold.sent < ANSWER_MS;
+  if (updated !== '' && updated !== hold.since) return false;
+  return Date.now() - hold.answered < HOLD_MS;
+}
+
+function showHeld(device) {
+  const reported = device.reported;
+  if (!reported) return;
+  const kept = (holds.get(device.id) || []).filter(h => isHeld(h, text(reported.updated)));
+  if (kept.length) holds.set(device.id, kept);
+  else holds.delete(device.id);
+  device.state = Object.assign({}, reported, ...kept.map(h => h.changes));
+}
+
+function showDevice(deviceId, rebuildAll = false) {
   const device = devices.find(d => d.id === deviceId);
-  const held = optimistic.get(deviceId) || {
-    changes: {}, before: {}, pending: 0,
-    since: text(device && device.state ? device.state.updated : ''),
-  };
-  if (device && device.state) {
-    for (const key of Object.keys(changes)) {
-      if (!(key in held.before)) held.before[key] = device.state[key];
-    }
-  }
-  Object.assign(held.changes, changes);
-  held.at = Date.now();
-  optimistic.set(deviceId, held);
-  if (device && device.state) {
-    Object.assign(device.state, changes);
-    renderTable();
-  }
+  if (device) showHeld(device);
+  renderTable(rebuildAll);
 }
 
-function applyOptimistic(device) {
-  const held = optimistic.get(device.id);
-  if (!held) return;
-  const s = device.state;
-  const updated = s ? text(s.updated) : '';
-  const readSince = !held.pending && updated !== '' && updated !== held.since;
-  if (Date.now() - held.at > OPTIMISTIC_MS || readSince) {
-    optimistic.delete(device.id);
-  } else if (s && typeof s === 'object') {
-    Object.assign(s, held.changes);
-  }
-}
-
-// Send a command. The answer names the bridge's last read before it, which the page may not
-// have seen yet. When the bridge refuses the command or does not answer, the values from
-// before it are shown again and the page says so.
+// Send a command and return whether the bridge carried it out. The answer names the bridge's
+// last read before it, which the page may not have seen yet. When the bridge refuses the
+// command or does not answer, its values are taken back and the page says so.
 const FAILED_MS = 10000;
 let failedUntil = 0;  // while set, the header says a command failed
 
-async function sendCommand(deviceId, suffix) {
-  const held = optimistic.get(deviceId);
-  if (held) held.pending += 1;
+async function sendCommand(deviceId, suffix, changes) {
+  const hold = { changes, answered: 0, sent: Date.now(), since: '' };
+  holds.set(deviceId, [...(holds.get(deviceId) || []), hold]);
+  showDevice(deviceId);
   const result = await apiCall(deviceUrl(deviceId, suffix), 'POST');
-  if (held) held.pending -= 1;
   if (result !== null) {
-    if (held) held.since = text(result.state ? result.state.updated : '');
-    return;
+    hold.answered = Date.now();
+    hold.since = text(result.state ? result.state.updated : '');
+    return true;
   }
-  optimistic.delete(deviceId);
-  const device = devices.find(d => d.id === deviceId);
-  if (held && device && device.state) Object.assign(device.state, held.before);
+  holds.set(deviceId, (holds.get(deviceId) || []).filter(h => h !== hold));
   failedUntil = Date.now() + FAILED_MS;
   // Rebuild every row, the one in use too, so the refused value is not left on screen.
-  renderTable(true);
+  showDevice(deviceId, true);
   await refreshDevices(true);
+  return false;
 }
 
-// The last power command for a device whose state the bridge does not know, so that a
-// second press sends the opposite.
+// The last power command carried out for a device whose state the bridge does not know, so
+// that the next press sends the opposite.
 const sentPower = new Map();
 
-function togglePower(deviceId) {
+async function togglePower(deviceId) {
   const device = devices.find(d => d.id === deviceId);
-  const known = Boolean(device && device.state);
-  const on = !(known ? device.state.on : sentPower.get(deviceId));
-  sentPower.set(deviceId, on);
-  optimisticUpdate(deviceId, { on });
-  sendCommand(deviceId, 'power/' + (on ? 'on' : 'off'));
+  const on = !(device && device.state ? device.state.on : sentPower.get(deviceId));
+  const done = await sendCommand(deviceId, 'power/' + (on ? 'on' : 'off'), { on });
+  if (done) sentPower.set(deviceId, on);
 }
 
 function setColor(deviceId, hexColor) {
@@ -178,20 +166,17 @@ function setColor(deviceId, hexColor) {
   const r = parseInt(hex.substring(0, 2), 16);
   const g = parseInt(hex.substring(2, 4), 16);
   const b = parseInt(hex.substring(4, 6), 16);
-  optimisticUpdate(deviceId, { color: { r, g, b } });
-  sendCommand(deviceId, 'color/' + hex);
+  sendCommand(deviceId, 'color/' + hex, { color: { r, g, b } });
 }
 
 function setBrightness(deviceId, level) {
   const value = clampInt(level, 0, 100);
-  optimisticUpdate(deviceId, { brightness: value });
-  sendCommand(deviceId, 'brightness/' + value);
+  sendCommand(deviceId, 'brightness/' + value, { brightness: value });
 }
 
 function setScene(deviceId, sceneName) {
   if (!pathSafe(sceneName)) return;
-  optimisticUpdate(deviceId, { scene: sceneName });
-  sendCommand(deviceId, 'scene/' + encodeURIComponent(sceneName));
+  sendCommand(deviceId, 'scene/' + encodeURIComponent(sceneName), { scene: sceneName });
 }
 
 // --- Scenes ---
@@ -246,9 +231,26 @@ function showPower(toggle, isOn, known) {
   toggle.title = known ? (isOn ? 'On' : 'Off') : 'Unknown: not read yet';
 }
 
+// The picker follows only a new color, so a refresh does not disturb a choice being made.
 function showColor(swatch, hex, isOn) {
+  const picker = swatch.querySelector('input');
+  if (swatch.dataset.hex !== hex) {
+    swatch.dataset.hex = hex;
+    picker.value = hex;
+    picker.title = hex;
+  }
   swatch.style.background = hex;
   swatch.style.boxShadow = isOn ? '0 0 10px ' + hex + '40' : '';
+}
+
+// The first option names the active scene. A scene picked in this list stays picked while it
+// is the active one, so the arrow keys go on from it.
+function showScene(select, scene) {
+  if (select.dataset.scene === scene) return;
+  select.dataset.scene = scene;
+  if (scene !== '' && select.value === scene) return;
+  select.options[0].textContent = scene || '-- scene --';
+  select.selectedIndex = 0;
 }
 
 // Update the cell in use in place, so the control in it keeps the focus.
@@ -257,7 +259,9 @@ function updateCellInUse(cell, device) {
   const isOn = Boolean(s && s.on);
   const toggle = cell.querySelector('.toggle');
   const swatch = cell.querySelector('.color-swatch');
-  if (toggle) showPower(toggle, isOn, Boolean(s));
+  const select = cell.querySelector('select');
+  if (select) showScene(select, s ? text(s.scene) : '');
+  else if (toggle) showPower(toggle, isOn, Boolean(s));
   else if (swatch) showColor(swatch, rgbToHex(s ? s.color : null), isOn);
   else if (cell.querySelector('input[type="range"]') && !pointerDown) {
     showBrightness(cell, s ? clampInt(s.brightness, 0, 100) : 0, Boolean(s));
@@ -312,14 +316,12 @@ function renderDeviceRow(device) {
   // Color
   const colorCell = el('td', 'px-4 py-3 text-center');
   const swatch = el('div', 'color-swatch inline-block');
-  showColor(swatch, hex, isOn);
   const picker = el('input');
   picker.type = 'color';
-  picker.value = hex;
-  picker.title = hex;
   picker.disabled = !controllable;
   picker.addEventListener('change', () => setColor(id, picker.value));
   swatch.appendChild(picker);
+  showColor(swatch, hex, isOn);
   colorCell.appendChild(swatch);
 
   // Brightness
@@ -341,9 +343,10 @@ function renderDeviceRow(device) {
   // Scene
   const sceneCell = el('td', 'px-4 py-3 text-center');
   const select = el('select', 'scene-select');
-  const current = el('option', '', scene || '-- scene --');
+  const current = el('option');
   current.value = '';
   select.appendChild(current);
+  showScene(select, scene);
   select.disabled = !controllable;
   select.addEventListener('change', () => setScene(id, select.value));
   select.addEventListener('focus', () => populateScenes(select, id));
@@ -384,7 +387,14 @@ function renderTable(rebuildAll = false) {
     ? active.closest('tr') : null;
   const keepAt = inUse ? devices.findIndex(d => text(d.id) === inUse.dataset.deviceId) : -1;
   if (keepAt < 0) {
+    const focused = active && tbody.contains(active) ? active.closest('td') : null;
+    const place = focused ? [focused.closest('tr').dataset.deviceId, focused.cellIndex] : null;
     tbody.replaceChildren(...devices.map(renderDeviceRow));
+    if (place) {
+      const row = Array.from(tbody.children).find(r => r.dataset.deviceId === place[0]);
+      const control = row ? row.children[place[1]].querySelector('select, input, button') : null;
+      if (control) control.focus({ preventScroll: true });
+    }
     return;
   }
   const fresh = renderDeviceRow(devices[keepAt]);
@@ -419,7 +429,10 @@ async function refreshDevices(rebuildAll = false) {
   devices = data.filter(d => d && typeof d === 'object');
   const lanCount = devices.filter(d => d.has_lan).length;
   document.getElementById('device-count').textContent = devices.length + ' devices · ' + lanCount + ' LAN';
-  devices.forEach(applyOptimistic);
+  for (const device of devices) {
+    device.reported = device.state && typeof device.state === 'object' ? device.state : null;
+    showHeld(device);
+  }
   renderTable(rebuildAll);
 }
 
