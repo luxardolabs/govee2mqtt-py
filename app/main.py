@@ -12,7 +12,9 @@ from aiohttp import web
 
 from app import __version__
 from app.config import Config
+from app.core.log_limit import LogLimit
 from app.core.logging_config import configure_logging
+from app.hass.command_queue import CommandQueue
 from app.hass.mqtt_client import MqttClient
 from app.hass.router import HASS_REGISTER_DELAY, HassRouter
 from app.health.heartbeat import HEARTBEAT_FILE, clear_heartbeat, heartbeat
@@ -33,14 +35,15 @@ from app.web.server import start_web_server
 logger = logging.getLogger("govee2mqtt")
 
 POLL_INTERVAL = 30  # seconds
+DISCOVERY_INTERVAL = 600  # seconds
 
 # LAN devices the Platform API does not list are polled over LAN only. This bounds
 # how many a LAN host can add by answering scans with made-up ids.
 MAX_LAN_ONLY_DEVICES = 32
 
-# A newly bound device is sent ONE status request: the sender may be forged, so
-# the bridge must not send it a stream of datagrams. A missed answer is filled in
-# by the periodic poll.
+# A newly found device is sent ONE status request, and is bound only when it answers:
+# the sender may be forged, so the bridge must not send it a stream of datagrams. A real
+# light that misses the request is asked again after the next scan.
 LAN_PROBE_TIMEOUT = 1.0
 
 
@@ -57,25 +60,33 @@ async def periodic_state_poll(state_manager: StateManager, router: HassRouter) -
         await asyncio.sleep(POLL_INTERVAL)
 
 
-async def periodic_device_discovery(state_manager: StateManager) -> None:
-    """Periodically re-enumerate devices from the Platform API."""
+async def periodic_device_discovery(
+    state_manager: StateManager, router: HassRouter
+) -> None:
+    """Periodically re-read the account's devices, and register new and renamed ones."""
     while True:
-        await asyncio.sleep(600)
+        await asyncio.sleep(DISCOVERY_INTERVAL)
         try:
             await state_manager.enumerate_devices()
+            if router.has_unregistered_devices():
+                if state_manager.iot_client is not None:
+                    await state_manager.enumerate_undoc_devices()
+                await router.register_with_hass()
         except Exception as exc:
             logger.exception("Error in periodic device discovery: %s", exc)
 
 
 async def mqtt_message_loop(mqtt: MqttClient, router: HassRouter) -> None:
-    """Listen for MQTT messages and dispatch them."""
-    async for message in mqtt.client.messages:
-        topic = str(message.topic)
-        payload_str = message.payload.decode("utf-8", errors="replace")
-        try:
-            await router.dispatch_message(topic, payload_str)
-        except Exception as exc:
-            logger.exception("Error dispatching %s: %s", topic, exc)
+    """Listen for MQTT messages and queue each for its device."""
+    commands = CommandQueue(router.dispatch_message)
+    try:
+        async for message in mqtt.client.messages:
+            commands.put(
+                str(message.topic), message.payload.decode("utf-8", errors="replace")
+            )
+        await commands.join()
+    finally:
+        await commands.cancel()
 
 
 async def start_lan_client(
@@ -91,25 +102,29 @@ async def start_lan_client(
         broadcast_global=config.lan_broadcast_global,
     )
 
+    refusals = LogLimit()
+
     async def on_device_discovered(lan_dev: LanDevice) -> bool:
         device = state_manager.get_device_by_id(lan_dev.device)
         if device is None and state_manager.topic_id_taken(lan_dev.device):
             # Another device already owns this id's MQTT topics: commands and state
             # for it must not be shared with a LAN reply.
-            logger.warning(
-                "Ignoring LAN device %s at %s: its topic id belongs to another device",
-                lan_dev.device,
-                lan_dev.ip,
-            )
+            if refusals.allows("topic-id-taken"):
+                logger.warning(
+                    "Ignoring LAN device %s at %s: its topic id belongs to another device",
+                    lan_dev.device,
+                    lan_dev.ip,
+                )
             return False
         if device is None:
             if state_manager.lan_only_device_count() >= MAX_LAN_ONLY_DEVICES:
-                logger.warning(
-                    "Ignoring LAN device %s at %s: %d devices the account does not list are already known",
-                    lan_dev.device,
-                    lan_dev.ip,
-                    MAX_LAN_ONLY_DEVICES,
-                )
+                if refusals.allows("too-many-lan-only"):
+                    logger.warning(
+                        "Ignoring LAN device %s at %s: %d devices the account does not list are already known",
+                        lan_dev.device,
+                        lan_dev.ip,
+                        MAX_LAN_ONLY_DEVICES,
+                    )
                 return False
             # A LAN device the account does not list: create it from LAN info
             device = state_manager.get_or_create_device(lan_dev.sku, lan_dev.device)
@@ -125,18 +140,19 @@ async def start_lan_client(
             return False
         elif device.http_device_info is not None and lan_dev.sku != device.sku:
             # The account knows this id as another model: the reply is not that device.
-            logger.warning(
-                "Ignoring LAN reply from %s claiming %s as %s (the account lists it as %s)",
-                lan_dev.ip,
-                lan_dev.device,
-                lan_dev.sku,
-                device.sku,
-            )
+            if refusals.allows("another-model"):
+                logger.warning(
+                    "Ignoring LAN reply from %s claiming %s as %s (the account lists it as %s)",
+                    lan_dev.ip,
+                    lan_dev.device,
+                    lan_dev.sku,
+                    device.sku,
+                )
             return False
+        previous = device.lan_device
         device.set_lan_device(lan_dev)
-        logger.info("LAN discovered: %s at %s", device, lan_dev.ip)
-
-        # Query initial status
+        # Bound only once it answers
+        status = None
         try:
             status = await lan_client.query_status(
                 lan_dev, timeout=LAN_PROBE_TIMEOUT, retry_interval=LAN_PROBE_TIMEOUT
@@ -145,6 +161,7 @@ async def start_lan_client(
                 return False  # unbound meanwhile (an account re-read): not bound now
             if status is not None:
                 device.set_lan_device_status(status)
+                logger.info("LAN discovered: %s at %s", device, lan_dev.ip)
                 logger.info(
                     "  LAN status: on=%s brightness=%d color=rgb(%d,%d,%d) kelvin=%d",
                     status.on,
@@ -155,7 +172,14 @@ async def start_lan_client(
                     status.color_temperature_kelvin,
                 )
         except Exception as exc:
-            logger.warning("  Failed to get initial LAN status: %s", exc)
+            logger.warning("Failed to get the LAN status of %s: %s", device, exc)
+        if status is None:
+            device.clear_lan_device()
+            if previous is not None:
+                device.set_lan_device(previous)  # it stays where it was
+            else:
+                state_manager.forget_lan_only_device(device)
+            return False
         return True
 
     try:
@@ -376,7 +400,9 @@ async def run() -> None:
 
         # Start background tasks
         tasks.append(asyncio.create_task(periodic_state_poll(state_manager, router)))
-        tasks.append(asyncio.create_task(periodic_device_discovery(state_manager)))
+        tasks.append(
+            asyncio.create_task(periodic_device_discovery(state_manager, router))
+        )
 
         # Run message loop (blocks until disconnected)
         await mqtt_message_loop(mqtt, router)

@@ -41,6 +41,7 @@ class Quirk:
     avoid_platform_api: bool = False
     ble_only: bool = False
     lan_api_capable: bool = False
+    iot_api_supported: bool = True
 
 
 def _light(
@@ -51,6 +52,7 @@ def _light(
     lan: bool = False,
     broken: bool = False,
     ble_only: bool = False,
+    iot: bool = True,
 ) -> Quirk:
     return Quirk(
         sku=sku,
@@ -62,6 +64,7 @@ def _light(
         lan_api_capable=lan,
         avoid_platform_api=broken,
         ble_only=ble_only,
+        iot_api_supported=iot,
     )
 
 
@@ -96,10 +99,10 @@ _QUIRKS_LIST: list[Quirk] = [
     _light("H6141", STRIP, broken=True),
     _light("H6159", STRIP, broken=True),
     _light("H6003", BULB, broken=True),
-    # Lights without IoT support (not relevant for Phase 1, but keeping the quirk)
-    _light("H6121", STRIP),
-    _light("H6154", STRIP),
-    _light("H6176", STRIP),
+    # Lights without IoT support
+    _light("H6121", STRIP, iot=False),
+    _light("H6154", STRIP, iot=False),
+    _light("H6176", STRIP, iot=False),
     # BLE-only lights
     _light("H6102", STRIP, broken=True, ble_only=True),
     _light("H6053", STRIP, broken=True, ble_only=True),

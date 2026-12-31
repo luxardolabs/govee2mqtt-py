@@ -6,10 +6,13 @@ Server: https://openapi.api.govee.com
 
 from __future__ import annotations
 
+import logging
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Enum types with forward-compat (unknown values stay as strings)
@@ -265,6 +268,25 @@ class GetDevicesResponse(BaseModel):
     code: int
     message: str
     data: list[HttpDeviceInfo]
+
+    @field_validator("data", mode="before")
+    @classmethod
+    def _skip_unreadable_devices(cls, entries: Any) -> Any:
+        """Leave out an entry that is not a device, so one never hides the others."""
+        if not isinstance(entries, list):
+            return entries
+        devices: list[HttpDeviceInfo] = []
+        for number, entry in enumerate(entries):
+            try:
+                devices.append(HttpDeviceInfo.model_validate(entry))
+            except ValidationError as exc:
+                fields = {".".join(map(str, e["loc"])) for e in exc.errors()}
+                logger.warning(
+                    "Skipping device %d of the account's list: cannot read %s",
+                    number + 1,
+                    ", ".join(sorted(fields)),
+                )
+        return devices
 
 
 class GetDeviceStateResponse(BaseModel):

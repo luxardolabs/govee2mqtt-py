@@ -12,6 +12,7 @@ import struct
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+from app.core.log_limit import LogLimit
 from app.lan_api.models import (
     CMD_PORT,
     LISTEN_PORT,
@@ -97,6 +98,8 @@ class LanClient:
         self._backoff = _INITIAL_BACKOFF
         # Scan targets whose last send failed: target -> the errno
         self._scan_failures: dict[str, int | None] = {}
+
+        self._refusals = LogLimit()
 
         # Status response multiplexing: device_ip -> Queue of LanDeviceStatus
         # Every query waiting on an IP gets each status that IP sends.
@@ -310,12 +313,13 @@ class LanClient:
             return
         if previous is None:
             if len(self._known_devices) >= _MAX_KNOWN_DEVICES:
-                logger.warning(
-                    "Ignoring LAN device %s at %s: %d devices already known",
-                    device_id,
-                    sender_ip,
-                    _MAX_KNOWN_DEVICES,
-                )
+                if self._refusals.allows("too-many-known"):
+                    logger.warning(
+                        "Ignoring LAN device %s at %s: %d devices already known",
+                        device_id,
+                        sender_ip,
+                        _MAX_KNOWN_DEVICES,
+                    )
                 return
         else:
             if lan_dev.sku != previous.sku:
@@ -353,12 +357,13 @@ class LanClient:
                     )
                     return
                 if await self.address_answers_as(previous.ip, device_id):
-                    logger.warning(
-                        "Ignoring LAN reply from %s for %s: it still answers at %s",
-                        sender_ip,
-                        device_id,
-                        previous.ip,
-                    )
+                    if self._refusals.allows("still-answers"):
+                        logger.warning(
+                            "Ignoring LAN reply from %s for %s: it still answers at %s",
+                            sender_ip,
+                            device_id,
+                            previous.ip,
+                        )
                     return
             accepted = True
             if self._on_device_discovered:

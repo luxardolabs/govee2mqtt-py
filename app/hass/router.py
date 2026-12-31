@@ -100,6 +100,8 @@ class HassRouter:
         self.state_manager = state_manager
         self.disco_prefix = hass_disco_prefix
         self._effect_lists: dict[str, list[str]] = {}
+        # The account's devices as last registered with Home Assistant: id -> name
+        self._registered_names: dict[str, str] = {}
         # Track registered entities per device: {device_id: {entity_type: [instances]}}
         self._registrations: dict[str, dict[str, list[str]]] = {}
         # Track work mode metadata per device for state publishing
@@ -121,12 +123,21 @@ class HassRouter:
     # Registration
     # ------------------------------------------------------------------
 
+    def has_unregistered_devices(self) -> bool:
+        """Whether the account lists a device that is new, or renamed, since registration."""
+        return any(
+            self._registered_names.get(d.id) != d.name()
+            for d in self.state_manager.all_devices()
+            if d.http_device_info
+        )
+
     async def register_with_hass(self) -> None:
         """Publish discovery configs, mark online, and publish initial state."""
         devices = self.state_manager.all_devices()
         # Only devices the account lists are registered; LAN-only devices are not.
         api_devices = [d for d in devices if d.http_device_info]
         light_devices = [d for d in api_devices if d.device_type() == DeviceType.LIGHT]
+        self._registered_names = {d.id: d.name() for d in api_devices}
 
         logger.info(
             "Registering %d light entities with Home Assistant", len(light_devices)
@@ -563,10 +574,17 @@ class HassRouter:
             return
 
         logger.info("Light command for %s: %s", device, command)
+        if not isinstance(command, dict):
+            logger.warning("Ignoring a light command that is not an object")
+            return
 
         is_light = device.device_type() == DeviceType.LIGHT
 
-        state_str = command.get("state", "")
+        # A command without a state is an implicit ON.
+        state_str = str(command.get("state") or "ON").strip().upper()
+        if state_str not in {"ON", "OFF"}:
+            logger.warning("Ignoring a light command with state %r", state_str)
+            return
         brightness = command.get("brightness")
         effect = command.get("effect")
         color = command.get("color")
@@ -639,7 +657,7 @@ class HassRouter:
         try:
             brightness = command.get("brightness")
             color = command.get("color")
-            state_str = command.get("state", "")
+            state_str = str(command.get("state") or "ON").strip().upper()
 
             # Don't send power off to segments (powers on rest of device)
             if state_str == "OFF":
@@ -675,7 +693,11 @@ class HassRouter:
             logger.warning("Unknown device for topic ID: %s", topic_id)
             return
 
-        on = payload.strip().upper() == "ON"
+        state = payload.strip().upper()
+        if state not in {"ON", "OFF"}:
+            logger.warning("Ignoring switch payload %r for %s", payload[:32], device)
+            return
+        on = state == "ON"
         logger.info("Switch command for %s instance=%s on=%s", device, instance, on)
 
         try:
@@ -737,6 +759,13 @@ class HassRouter:
                 exc,
             )
 
+    async def _show_actual_state(self, device: Device) -> None:
+        """After a failed command: Home Assistant shows a humidifier's command as done until told."""
+        try:
+            await self._publish_extra_entity_states(device)
+        except Exception as exc:
+            logger.exception("Could not publish the state of %s: %s", device, exc)
+
     async def handle_humidifier_set_target(self, topic_id: str, payload: str) -> None:
         """Handle a humidifier target humidity command from HA."""
         device = self.state_manager.resolve_device(topic_id)
@@ -764,6 +793,7 @@ class HassRouter:
                 device,
                 exc,
             )
+            await self._show_actual_state(device)
 
     async def handle_humidifier_set_mode(self, topic_id: str, payload: str) -> None:
         """Handle a humidifier mode command from HA."""
@@ -804,6 +834,7 @@ class HassRouter:
                 device,
                 exc,
             )
+            await self._show_actual_state(device)
 
     async def handle_set_temperature(
         self, topic_id: str, instance: str, unit: str, payload: str

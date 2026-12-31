@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from app.core.color import DeviceColor
@@ -32,6 +32,18 @@ class ActiveSceneInfo:
     name: str
     color: DeviceColor
     kelvin: int
+
+
+# How long the cloud may go on reporting the values from before a command.
+CLOUD_SETTLE_TIME = timedelta(seconds=10)
+
+
+def _is_number(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 class Device:
@@ -71,6 +83,10 @@ class Device:
         # Humidifier state
         self.target_humidity_percent: int | None = None
         self.humidifier_work_mode: int | None = None
+        self._humidifier_command_at: datetime | None = None
+
+        # Polls in a row its LAN address has not answered
+        self.silent_lan_polls = 0
 
     def __str__(self) -> str:
         return f"{self.name()} ({self.id} {self.sku})"
@@ -144,9 +160,38 @@ class Device:
         self.http_device_info = info
         self.last_http_device_update = datetime.now(UTC)
 
+    def remember_humidity_target(self, percent: int) -> None:
+        self.target_humidity_percent = percent
+        self._humidifier_command_at = datetime.now(UTC)
+
+    def remember_humidifier_mode(self, work_mode: int) -> None:
+        self.humidifier_work_mode = work_mode
+        self._humidifier_command_at = datetime.now(UTC)
+
+    def _forget_humidifier_values_the_cloud_reports(self) -> None:
+        """Let the cloud's own values show once it has had time to take the last command.
+
+        A value it does not report (some models leave the target empty) stays as commanded.
+        """
+        commanded = self._humidifier_command_at
+        if commanded and datetime.now(UTC) - commanded < CLOUD_SETTLE_TIME:
+            return
+        if _is_number(self._reported("humidity")):
+            self.target_humidity_percent = None
+        mode = self._reported("workMode")
+        if isinstance(mode, dict) and _is_number(mode.get("workMode")):
+            self.humidifier_work_mode = None
+
+    def _reported(self, instance: str) -> object:
+        if self.http_device_state is None:
+            return None
+        cap = self.http_device_state.capability_by_instance(instance)
+        return cap.state.get("value") if cap and isinstance(cap.state, dict) else None
+
     def set_http_device_state(self, state: HttpDeviceState) -> None:
         self.http_device_state = state
         self.last_http_device_state_update = datetime.now(UTC)
+        self._forget_humidifier_values_the_cloud_reports()
         self._clear_scene_if_color_changed()
 
     def clear_lan_device(self) -> None:

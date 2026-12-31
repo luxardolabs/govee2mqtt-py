@@ -26,6 +26,11 @@ from app.platform_api.models import (
 
 logger = logging.getLogger(__name__)
 
+
+class GoveeCommandRefusedError(Exception):
+    """The cloud answered a command with HTTP 200 and an error code in the body."""
+
+
 SERVER = "https://openapi.api.govee.com"
 TIMEOUT = 60.0
 # A device's scene list costs two Govee cloud calls (scenes + DIY scenes) against the account's
@@ -136,6 +141,11 @@ class GoveeApiClient:
             },
         )
         logger.info("control_device result: %s", data)
+        code = data.get("code")
+        if code is not None and code != 200:
+            raise GoveeCommandRefusedError(
+                f"Govee refused {capability.instance} for {device.device}: code {code}"
+            )
         return data
 
     # ------------------------------------------------------------------

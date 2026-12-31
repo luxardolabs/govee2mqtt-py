@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 
 def _get_config(name: str, default: str | None = None) -> str | None:
@@ -38,6 +41,16 @@ def _require_config(name: str) -> str:
     return value
 
 
+def _get_flag(name: str, *, default: bool) -> bool:
+    """Get a yes/no config value; a word that is neither is off, with a warning."""
+    word = (_get_config(name) or "").strip().lower()
+    if not word:
+        return default
+    if word not in {"true", "1", "yes", "on", "false", "0", "no", "off"}:
+        logger.warning("%s=%r is neither true nor false: taken as false", name, word)
+    return word in {"true", "1", "yes", "on"}
+
+
 class Config:
     """Application configuration."""
 
@@ -53,15 +66,13 @@ class Config:
         self.cache_dir: str = _get_config("GOVEE_CACHE_DIR", "/data") or "/data"
 
         # LAN API settings
-        self.lan_enabled: bool = (
-            _get_config("GOVEE_LAN_ENABLED", "true") or "true"
-        ).lower() in ("true", "1", "yes")
-        self.lan_broadcast_all: bool = (
-            _get_config("GOVEE_LAN_BROADCAST_ALL", "false") or "false"
-        ).lower() in ("true", "1", "yes")
-        self.lan_broadcast_global: bool = (
-            _get_config("GOVEE_LAN_BROADCAST_GLOBAL", "true") or "true"
-        ).lower() in ("true", "1", "yes")
+        self.lan_enabled: bool = _get_flag("GOVEE_LAN_ENABLED", default=True)
+        self.lan_broadcast_all: bool = _get_flag(
+            "GOVEE_LAN_BROADCAST_ALL", default=False
+        )
+        self.lan_broadcast_global: bool = _get_flag(
+            "GOVEE_LAN_BROADCAST_GLOBAL", default=True
+        )
         self.lan_disco_timeout: int = int(
             _get_config("GOVEE_LAN_DISCO_TIMEOUT", "10") or "10"
         )

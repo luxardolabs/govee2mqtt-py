@@ -111,6 +111,10 @@ def build_light_state_payload(device: Device) -> dict[str, Any]:
     return payload
 
 
+# Each segment is an entity in Home Assistant; the longest strips have a few dozen.
+MAX_SEGMENTS = 128
+
+
 def get_segment_range(device: Device) -> range | None:
     """Detect segmented LED strip support and return the segment index range.
 
@@ -132,7 +136,9 @@ def get_segment_range(device: Device) -> range | None:
             # Method 1: ArraySize + ElementRange (explicit range info)
             if f.size is not None and f.element_range is not None:
                 num_segments = (1 + f.size.max) - f.size.min
-                return range(f.element_range.min, f.element_range.min + num_segments)
+                first = f.element_range.min
+                last = min(first + num_segments - 1, f.element_range.max)
+                return range(first, min(last + 1, first + MAX_SEGMENTS))
 
             # Method 2: options array listing segment values
             if f.options:
@@ -142,7 +148,8 @@ def get_segment_range(device: Device) -> range | None:
                     if isinstance(opt.value, (int, float))
                 )
                 if values:
-                    return range(values[0], values[-1] + 1)
+                    first = values[0]
+                    return range(first, min(values[-1] + 1, first + MAX_SEGMENTS))
 
     return None
 

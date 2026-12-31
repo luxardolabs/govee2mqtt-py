@@ -340,9 +340,20 @@ async def test_flood_of_forged_ids_is_bounded() -> None:
     assert len(sm.all_devices()) <= 1 + MAX_LAN_ONLY_DEVICES
 
 
+def _answering_status(lan: LanClient) -> None:
+    """Every address answers its first status request, so its device is bound."""
+    status = LanDeviceStatus(
+        on=True,
+        brightness=50,
+        color=DeviceColor(r=1, g=2, b=3),
+        color_temperature_kelvin=0,
+    )
+    _stub(lan, "query_status", AsyncMock(return_value=status))
+
+
 async def test_lan_only_devices_are_capped() -> None:
     sm, lan, router, mqtt, _ = await _bridge()
-    _fast_status(lan)
+    _answering_status(lan)
     for i in range(MAX_LAN_ONLY_DEVICES + 20):
         await _deliver(lan, _scan(f"FF:FF:FF:FF:FF:FF:00:{i:02X}"))
     assert len(sm.all_devices()) == 1 + MAX_LAN_ONLY_DEVICES
@@ -351,7 +362,7 @@ async def test_lan_only_devices_are_capped() -> None:
 async def test_silent_lan_devices_do_not_stall_the_poll_cycle() -> None:
     """Devices that never answer cost one LAN wait per batch of polls, not one each."""
     sm, lan, router, mqtt, _ = await _bridge()
-    _fast_status(lan)
+    _answering_status(lan)
     for i in range(MAX_LAN_ONLY_DEVICES):
         await _deliver(lan, _scan(f"FF:FF:FF:FF:FF:FF:00:{i:02X}"))
     wait = 0.2

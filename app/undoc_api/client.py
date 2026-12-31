@@ -80,11 +80,7 @@ class GoveeUndocApi:
         result = LoginAccountResponse.model_validate(data)
         self._cached_login = result
         self._login_timestamp = now
-        logger.info(
-            "Login successful: account_id=%d, topic=%s",
-            result.account_id,
-            result.topic,
-        )
+        logger.info("Login successful")
         return result
 
     async def get_iot_key(self, token: str) -> IotKey:

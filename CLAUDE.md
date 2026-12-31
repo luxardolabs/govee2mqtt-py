@@ -79,6 +79,7 @@ Registration in `router.py`, subscription in `main.py`.
 | `service/state_manager.py` | Device registry, per-device locks, control dispatch            |
 | `service/coordinator.py`   | Per-device semaphore, post-control state poll                  |
 | `hass/router.py`           | MQTT command routing, HA status handling, entity registration  |
+| `hass/command_queue.py`    | MQTT commands: in order per device, devices at the same time   |
 | `hass/discovery.py`        | Shared HA device_info/origin builders, kelvin/mired conversion |
 | `device/device.py`         | Device model, state merging, scene tracking                    |
 | `device/quirks.py`         | Per-SKU overrides (color temp ranges, etc.)                    |

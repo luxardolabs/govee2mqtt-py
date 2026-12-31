@@ -7,6 +7,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from app.device.device import Device
+from app.device.quirks import resolve_quirk
 from app.platform_api.client import GoveeApiClient
 from app.platform_api.models import DeviceType, HttpDeviceInfo
 
@@ -23,6 +24,10 @@ POLL_CONCURRENCY = 8
 # How long a periodic poll waits for a LAN device's status before falling back
 # (a device on the LAN answers within a fraction of a second).
 LAN_POLL_TIMEOUT = 3.0
+
+# A device only LAN replies named is dropped after this many polls in a row without an answer:
+# its address may be forged, and each poll sends that address several datagrams.
+MAX_SILENT_LAN_POLLS = 3
 
 # The colour-temperature range for a device with no quirk and no Platform API
 # capability to say otherwise (the quirks table's default).
@@ -174,8 +179,13 @@ class StateManager:
         )
 
     def _can_use_iot(self, device: Device) -> bool:
-        """True if IoT client is set and device has an IoT topic."""
-        return self._iot_client is not None and device.undoc_device_topic is not None
+        """True if IoT client is set and device has an IoT topic its model answers on."""
+        quirk = resolve_quirk(device.sku)
+        return (
+            self._iot_client is not None
+            and device.undoc_device_topic is not None
+            and (quirk is None or quirk.iot_api_supported)
+        )
 
     # ------------------------------------------------------------------
     # Polling
@@ -195,7 +205,18 @@ class StateManager:
                 if status is not None and device.lan_device is bound:
                     device.set_lan_device_status(status)
                     device.set_last_polled()
+                    device.silent_lan_polls = 0
                     return True
+                device.silent_lan_polls += 1
+                if (
+                    device.http_device_info is None
+                    and device.silent_lan_polls >= MAX_SILENT_LAN_POLLS
+                ):
+                    logger.info(
+                        "Forgetting %s: it no longer answers on the LAN", device
+                    )
+                    self.forget_lan_only_device(device)
+                    return False
             except Exception:
                 logger.warning(
                     "LAN poll failed for %s; falling back to the next transport",
@@ -209,8 +230,10 @@ class StateManager:
                 assert self._iot_client is not None
                 assert device.undoc_device_topic is not None
                 await self._iot_client.request_status(device.undoc_device_topic)
-                device.set_last_polled()
-                return True  # IoT will push state asynchronously
+                if device.device_type() == DeviceType.LIGHT:
+                    device.set_last_polled()
+                    return True  # IoT will push state asynchronously
+                # an IoT push holds only a light's state: read the rest from the cloud
             except Exception:
                 logger.warning(
                     "IoT poll failed for %s; falling back to the next transport",
@@ -306,6 +329,15 @@ class StateManager:
             for d in self._devices.values()
         )
 
+    def forget_lan_only_device(self, device: Device) -> None:
+        """Drop a device only LAN replies named, so it is sent nothing until it replies again."""
+        if device.http_device_info is not None:
+            return
+        device.clear_lan_device()
+        self._devices.pop(device.id, None)
+        if self._lan_client is not None:
+            self._lan_client.forget(device.id)
+
     def lan_only_device_count(self) -> int:
         """Devices known only from LAN replies (the account does not list them)."""
         return sum(1 for d in self._devices.values() if d.http_device_info is None)
@@ -357,6 +389,7 @@ class StateManager:
             await self._api_client.set_power_state(info, on)
 
     async def device_set_brightness(self, device: Device, percent: int) -> None:
+        percent = max(0, min(100, percent))
         lock = self._get_lock(device.id)
         async with lock:
             if self._can_use_lan(device):
@@ -509,7 +542,7 @@ class StateManager:
         async with lock:
             info = self._get_http_info(device)
             await self._api_client.set_humidity(info, percent)
-            device.target_humidity_percent = percent
+            device.remember_humidity_target(percent)
 
     async def device_set_humidifier_mode(
         self, device: Device, work_mode: int, default_value: int
@@ -519,7 +552,7 @@ class StateManager:
         async with lock:
             info = self._get_http_info(device)
             await self._api_client.set_work_mode(info, work_mode, default_value)
-            device.humidifier_work_mode = work_mode
+            device.remember_humidifier_mode(work_mode)
 
     async def device_set_target_temperature(
         self, device: Device, instance: str, value: int, unit: str

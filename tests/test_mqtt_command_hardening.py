@@ -372,11 +372,18 @@ async def test_lan_spoof_cannot_publish_on_real_light_state_topic(
 async def test_control_genuine_lan_announce_same_id_is_merged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.lan_api.models import LanDevice
+    from app.core.color import DeviceColor
+    from app.lan_api.models import LanDevice, LanDeviceStatus
 
     sm, router, mqtt, _api_ = _rig()
     _add(sm, REAL_ID, _light_caps())
     lan = await _start_fake_lan(sm, monkeypatch)
+    lan.query_status.return_value = LanDeviceStatus(
+        on=True,
+        brightness=50,
+        color=DeviceColor(r=1, g=2, b=3),
+        color_temperature_kelvin=0,
+    )
     await lan.cb(LanDevice(ip="10.0.0.5", device=REAL_ID, sku="H6072"))
     await router.dispatch_message(
         f"gv2mqtt/light/{REAL_TOPIC}/command", '{"state":"OFF"}'

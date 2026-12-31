@@ -202,11 +202,7 @@ class IotClient:
             with contextlib.suppress(aiomqtt.MqttError):
                 await client.__aexit__(None, None, None)
             raise
-        logger.info(
-            "IoT MQTT connected to %s, subscribed to %s",
-            self._endpoint,
-            self._account_topic,
-        )
+        logger.info("IoT MQTT connected to %s and subscribed", self._endpoint)
         return client
 
     async def _close_client(self) -> None:
