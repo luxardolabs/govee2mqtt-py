@@ -57,8 +57,15 @@ server_config = 0
 client_input = 0
 
 [slices."entry-points"]
-fingerprint = "b08d5cda9514926723ad7a8a31e920ce1d632b3832b550f88e360688841a4bb6"
-commit = "01ee93d"
-date = "2026-11-19"
-epic = "the LuxPM adversarial-audit issue of 2026-11-19"  # public repo: no tracker keys
-findings = ["7fae8d4", "aa50711", "3fc2693", "c3ae894", "5eca72b", "3fedb2c", "789a1d0", "01ee93d"]
+fingerprint = "fe75fb784f3e1a5a5d9ab9a981e9bf054631150ce8ce313562b4e72c4021eb0d"
+commit = "9f7f3dc"
+date = "2026-12-31"
+epic = "the LuxPM adversarial-audit issue of 2026-12-31"  # public repo: no tracker keys
+findings = ["4356e1b", "8ee8893", "ef3d5d5", "4c233c9", "9f7f3dc"]
+
+[slices."web/server"]
+fingerprint = "8282276a49dd0d9c82f06ca82afecf4e3cb8b0873129da030a589d88d5f55b8a"
+commit = "9f7f3dc"
+date = "2026-12-31"
+epic = "the LuxPM adversarial-audit issue of 2026-12-31"  # public repo: no tracker keys
+findings = ["8ee8893", "ef3d5d5", "9f7f3dc"]
