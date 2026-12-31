@@ -32,7 +32,6 @@ from app.hass.light import (
 )
 from app.hass.mqtt_client import MqttClient
 from app.hass.number import (
-    _topic_safe_string,
     build_number_discovery_config,
     build_number_state_payload,
 )
@@ -57,6 +56,7 @@ from app.hass.temperature import (
     settable_unit,
     target_temperature_range,
 )
+from app.hass.topics import topic_safe_string
 from app.hass.work_mode import ParsedWorkMode
 from app.platform_api.models import (
     DeviceCapability,
@@ -70,7 +70,7 @@ logger = logging.getLogger(__name__)
 HASS_REGISTER_DELAY = 15  # seconds
 
 # A capability instance becomes one MQTT topic level.
-_TOPIC_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_TOPIC_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 # Capability kinds that represent toggles (switch entities)
 _TOGGLE_KINDS = {DeviceCapabilityKind.TOGGLE, DeviceCapabilityKind.ON_OFF}
@@ -232,7 +232,7 @@ class HassRouter:
         # Switch entities for Toggle/OnOff capabilities (skip light-handled ones)
         if device.http_device_info:
             for cap in device.http_device_info.capabilities:
-                if not _TOPIC_SEGMENT_RE.match(cap.instance):
+                if not _TOPIC_SEGMENT_RE.fullmatch(cap.instance):
                     # The instance names a topic level; one holding an MQTT
                     # wildcard or separator cannot be published or routed back.
                     logger.warning(
@@ -484,7 +484,7 @@ class HassRouter:
 
         # Number entity states (work mode sliders)
         for wm_info in self._work_mode_info.get(device.id, []):
-            safe_mode = _topic_safe_string(wm_info["mode_name"])
+            safe_mode = topic_safe_string(wm_info["mode_name"])
             val = build_number_state_payload(
                 device,
                 wm_info["mode_name"],

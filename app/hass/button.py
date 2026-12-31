@@ -7,6 +7,7 @@ from typing import Any
 from app.device.device import Device
 from app.hass.discovery import device_info, origin_info
 from app.hass.light import AVAILABILITY_TOPIC
+from app.hass.topics import topic_safe_string
 
 
 def build_request_data_button_config(device: Device) -> dict[str, Any]:
@@ -27,11 +28,6 @@ def build_request_data_button_config(device: Device) -> dict[str, Any]:
         ),
         "origin": origin_info(),
     }
-
-
-def _topic_safe_string(s: str) -> str:
-    """Make a string safe for use in MQTT topics."""
-    return s.replace(" ", "_").replace("/", "_").replace("+", "_").replace("#", "_")
 
 
 def build_work_mode_preset_button_config(
@@ -55,7 +51,7 @@ def build_work_mode_preset_button_config(
         value: The preset value to send when pressed.
     """
     topic_id = device.topic_safe_id()
-    safe_mode = _topic_safe_string(mode_name)
+    safe_mode = topic_safe_string(mode_name)
 
     return {
         "unique_id": f"gv2mqtt-{topic_id}-preset-{safe_mode}-{mode_num}-{value}",

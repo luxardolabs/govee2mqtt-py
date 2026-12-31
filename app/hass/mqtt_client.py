@@ -9,6 +9,8 @@ from typing import Any
 
 import aiomqtt
 
+from app.hass.topics import is_publishable
+
 logger = logging.getLogger(__name__)
 
 AVAILABILITY_TOPIC = "gv2mqtt/availability"
@@ -81,6 +83,9 @@ class MqttClient:
     async def publish(
         self, topic: str, payload: str | bytes, qos: int = 0, retain: bool = False
     ) -> None:
+        """Publish; ValueError for a topic the broker would disconnect the bridge for."""
+        if not is_publishable(topic):
+            raise ValueError(f"not an MQTT topic: {topic!r}")
         logger.debug(
             "MQTT publish: %s -> %s",
             topic,

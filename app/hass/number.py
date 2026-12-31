@@ -7,11 +7,7 @@ from typing import Any
 from app.device.device import Device
 from app.hass.discovery import device_info, finite_int, origin_info
 from app.hass.light import AVAILABILITY_TOPIC
-
-
-def _topic_safe_string(s: str) -> str:
-    """Make a string safe for use in MQTT topics."""
-    return s.replace(" ", "_").replace("/", "_").replace("+", "_").replace("#", "_")
+from app.hass.topics import topic_safe_string
 
 
 def build_number_discovery_config(
@@ -31,7 +27,7 @@ def build_number_discovery_config(
         value_range: (min, max) inclusive range for the slider.
     """
     topic_id = device.topic_safe_id()
-    safe_mode = _topic_safe_string(mode_name)
+    safe_mode = topic_safe_string(mode_name)
 
     return {
         "unique_id": f"gv2mqtt-{topic_id}-number-{safe_mode}",

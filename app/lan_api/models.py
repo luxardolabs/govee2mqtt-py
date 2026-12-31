@@ -18,9 +18,10 @@ LISTEN_PORT = 4002
 CMD_PORT = 4003
 
 # A Govee device id is its MAC, 6 or 8 colon-separated hex bytes. A reply whose id
-# is any other shape is not a Govee device.
-_DEVICE_ID_RE = re.compile(r"^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5,7}$")
-_SKU_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+# is any other shape is not a Govee device. Both are for fullmatch: `$` would let a trailing
+# newline through.
+_DEVICE_ID_RE = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5,7}")
+_SKU_RE = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _VERSION_MAX = 32
 
 
@@ -81,9 +82,9 @@ class LanDevice:
         """
         device = data.get("device")
         sku = data.get("sku")
-        if not isinstance(device, str) or not _DEVICE_ID_RE.match(device):
+        if not isinstance(device, str) or not _DEVICE_ID_RE.fullmatch(device):
             return None
-        if not isinstance(sku, str) or not _SKU_RE.match(sku):
+        if not isinstance(sku, str) or not _SKU_RE.fullmatch(sku):
             return None
         if not _unicast_ipv4(sender_ip):
             return None
