@@ -19,15 +19,6 @@ RUN poetry install --only main --extras dev --no-root && rm -rf "$POETRY_CACHE_D
 
 # ── production: lean runtime
 FROM ${PYTHON_IMAGE} AS production
-# OCI provenance (repo.oci_image_labels): the release passes these; a local build reads "unknown".
-ARG BUILD_VERSION=unknown
-ARG BUILD_COMMIT=unknown
-ARG BUILD_TIMESTAMP=unknown
-LABEL org.opencontainers.image.version=$BUILD_VERSION \
-      org.opencontainers.image.revision=$BUILD_COMMIT \
-      org.opencontainers.image.created=$BUILD_TIMESTAMP \
-      org.opencontainers.image.source="https://github.com/luxardolabs/govee2mqtt-py"
-
 # The base image's OS packages, upgraded to their current security fixes. The image block passes
 # today's UTC date, so the build cache serves this layer for at most a day.
 ARG OS_UPGRADE_DATE
@@ -63,6 +54,16 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
     CMD ["python", "-I", "-S", "/app/scripts/healthcheck.py", "alive", "/tmp/alive", "60"]
 
 ENTRYPOINT ["python", "-m", "app.main"]
+
+# OCI provenance (repo.oci_image_labels): the release passes these; a local build reads "unknown".
+# Last in the stage: the commit and time change at every build, and each step below them runs again.
+ARG BUILD_VERSION=unknown
+ARG BUILD_COMMIT=unknown
+ARG BUILD_TIMESTAMP=unknown
+LABEL org.opencontainers.image.version=$BUILD_VERSION \
+      org.opencontainers.image.revision=$BUILD_COMMIT \
+      org.opencontainers.image.created=$BUILD_TIMESTAMP \
+      org.opencontainers.image.source="https://github.com/luxardolabs/govee2mqtt-py"
 
 # ── test: what `make test` builds (luxarch --emit test-block). Never deployed.
 FROM production AS test
