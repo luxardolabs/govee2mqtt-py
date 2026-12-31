@@ -18,6 +18,7 @@ from app.device.device import Device
 from app.hass.router import HassRouter
 from app.health.check import PROBE_HEADER, PROBE_TOKEN
 from app.service.state_manager import StateManager
+from app.web.connection_limit import IDLE_CONNECTION_SECONDS, LimitedTCPSite
 
 # Typed application keys (aiohttp >=3.9): a str key raises NotAppKeyWarning and loses the value type.
 STATE_MANAGER_KEY = web.AppKey("state_manager", StateManager)
@@ -370,10 +371,13 @@ async def start_web_server(
         state_manager, router, assets_path, default_allowed_hosts(allowed_hosts)
     )
     runner = web.AppRunner(
-        app, shutdown_timeout=WEB_SHUTDOWN_TIMEOUT, access_log_class=_AccessLog
+        app,
+        shutdown_timeout=WEB_SHUTDOWN_TIMEOUT,
+        access_log_class=_AccessLog,
+        keepalive_timeout=IDLE_CONNECTION_SECONDS,
     )
     await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", port)
+    site = LimitedTCPSite(runner, "0.0.0.0", port)
     await site.start()
     logger.info("Web UI available at http://0.0.0.0:%d", port)
     return runner
