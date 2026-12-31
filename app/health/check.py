@@ -9,7 +9,6 @@ before each beat; `python -m app.health.check` asks by hand.
 import http.client
 import secrets
 import sys
-import urllib.request
 
 from app.config import _get_config
 
@@ -19,17 +18,25 @@ _TIMEOUT_SECONDS = 5
 PROBE_HEADER = "X-Govee2mqtt-Probe"
 PROBE_TOKEN = secrets.token_hex(16)
 
+# The probe's own loopback address: the web server limits what one address holds, and a reverse
+# proxy on this machine fills the limit of 127.0.0.1 with its clients' connections.
+_PROBE_ADDRESS = "127.0.0.2"
+
 
 def request_web_api(port: int) -> None:
     """Request the web API on local `port`; raise OSError or HTTPException when it does not answer 200."""
-    # never through a proxy: HTTP_PROXY in the container would route this loopback probe away
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{port}/api/devices", headers={PROBE_HEADER: PROBE_TOKEN}
+    # http.client connects straight to the port: HTTP_PROXY in the container does not divert it
+    connection = http.client.HTTPConnection(
+        "127.0.0.1", port, timeout=_TIMEOUT_SECONDS, source_address=(_PROBE_ADDRESS, 0)
     )
-    with opener.open(request, timeout=_TIMEOUT_SECONDS) as resp:
-        if resp.status != 200:
-            raise http.client.HTTPException(f"status {resp.status}")
+    try:
+        headers = {PROBE_HEADER: PROBE_TOKEN, "Connection": "close"}
+        connection.request("GET", "/api/devices", headers=headers)
+        status = connection.getresponse().status
+    finally:
+        connection.close()
+    if status != 200:
+        raise http.client.HTTPException(f"status {status}")
 
 
 def main() -> int:

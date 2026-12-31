@@ -17,13 +17,18 @@ from app.service.state_manager import StateManager
 from app.web.connection_limit import (
     MAX_CONNECTIONS_PER_ADDRESS,
     MAX_LOOPBACK_CONNECTIONS,
+    MAX_WAITING_COMMANDS,
 )
 from app.web.server import start_web_server
 
 Connection = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
 REQUEST = b"GET /api/devices HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
-ATTACKER = "127.0.0.2"
+ATTACKER = "127.0.0.3"
+COMMAND = (
+    b"POST /api/device/x/power/on HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+    b"Content-Type: application/json\r\nContent-Length: 0\r\n\r\n"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -36,9 +41,20 @@ def lan_attacker(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-async def port() -> AsyncIterator[int]:
+def finish_commands() -> asyncio.Event:
+    return asyncio.Event()
+
+
+@pytest.fixture
+async def port(finish_commands: asyncio.Event) -> AsyncIterator[int]:
+    """The server, where a device command waits as one queued behind a slow cloud call does."""
+
+    async def power(*_: object) -> None:
+        await finish_commands.wait()
+
     sm = MagicMock(spec=StateManager)
     sm.all_devices.return_value = []
+    sm.device_power_on.side_effect = power
     runner = await start_web_server(
         sm, MagicMock(spec=HassRouter), 0, Path("/nonexistent")
     )
@@ -157,14 +173,56 @@ async def test_a_flood_is_logged_once(
     ]
 
 
-async def test_a_proxy_on_this_machine_leaves_the_heartbeat_room(port: int) -> None:
-    async with _connected(port, MAX_CONNECTIONS_PER_ADDRESS + 1):
+async def _send_and_leave(port: int, count: int, source: str) -> None:
+    """`count` clients that each send a device command and disconnect without its answer."""
+    async with _connected(port, count, source) as clients:
+        for _, writer in clients:
+            writer.write(COMMAND)
+        await asyncio.sleep(0.1)
+    await asyncio.sleep(0.1)
+
+
+async def test_clients_that_left_do_not_count_while_their_commands_wait(
+    port: int,
+) -> None:
+    await _send_and_leave(port, MAX_CONNECTIONS_PER_ADDRESS, ATTACKER)
+    async with _connected(port, 1, ATTACKER) as [connection]:
+        assert await _status(connection) == b"200"
+
+
+async def test_an_address_with_the_most_commands_waiting_gets_503_for_more(
+    port: int, finish_commands: asyncio.Event
+) -> None:
+    async def answer(source: str) -> bytes:
+        async with _connected(port, 1, source) as [(reader, writer)]:
+            writer.write(COMMAND)
+            async with asyncio.timeout(1):
+                return (await reader.readline()).split(b" ")[1]
+
+    await _send_and_leave(port, MAX_WAITING_COMMANDS, ATTACKER)
+    assert await answer(ATTACKER) == b"503"
+    with pytest.raises(TimeoutError):  # accepted: it waits like the rest
+        await answer("127.0.0.1")
+    finish_commands.set()
+    await asyncio.sleep(0.1)
+    assert await answer(ATTACKER) != b"503"
+
+
+async def test_a_full_proxy_on_this_machine_leaves_the_heartbeat_served(
+    port: int,
+) -> None:
+    async with _connected(port, MAX_LOOPBACK_CONNECTIONS):
+        async with _connected(port, 1) as [(reader, _)]:
+            assert await _closed(reader)
         await asyncio.to_thread(request_web_api, port)
 
 
-def test_the_loopback_limit_leaves_file_descriptors_to_the_other_clients() -> None:
-    assert limit_mod._limit("127.0.0.1") == MAX_LOOPBACK_CONNECTIONS <= 1024 // 2
-    assert limit_mod._limit("192.168.1.20") == MAX_CONNECTIONS_PER_ADDRESS
+def test_the_limits_fit_the_page_and_the_file_descriptors() -> None:
+    page_refresh = 5  # seconds: setInterval in assets/app.js
+    assert page_refresh < limit_mod.IDLE_CONNECTION_SECONDS <= 10
+    assert limit_mod._limit("192.168.1.20") == MAX_CONNECTIONS_PER_ADDRESS <= 32
+    # each may hold a socket and a static file, of the usual 1024 descriptors
+    assert limit_mod._limit("127.0.0.1") * 2 <= 1024 // 2
 
 
 async def test_a_compressed_request_body_is_not_inflated(port: int) -> None:

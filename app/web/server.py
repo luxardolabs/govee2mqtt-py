@@ -18,7 +18,11 @@ from app.device.device import Device
 from app.hass.router import HassRouter
 from app.health.check import PROBE_HEADER, PROBE_TOKEN
 from app.service.state_manager import StateManager
-from app.web.connection_limit import IDLE_CONNECTION_SECONDS, LimitedTCPSite
+from app.web.connection_limit import (
+    IDLE_CONNECTION_SECONDS,
+    LimitedTCPSite,
+    limit_waiting_commands,
+)
 
 # Typed application keys (aiohttp >=3.9): a str key raises NotAppKeyWarning and loses the value type.
 STATE_MANAGER_KEY = web.AppKey("state_manager", StateManager)
@@ -211,7 +215,7 @@ def _build_app(
 ) -> web.Application:
     """Build the aiohttp application with all routes."""
     hosts = default_allowed_hosts() if allowed_hosts is None else allowed_hosts
-    app = web.Application(middlewares=[_request_guard(hosts)])
+    app = web.Application(middlewares=[_request_guard(hosts), limit_waiting_commands()])
     app.on_response_prepare.append(_set_security_headers)
 
     # Store references for handlers
