@@ -518,6 +518,8 @@ def main() -> None:
     except asyncio.CancelledError, KeyboardInterrupt:
         logger.info("Shutting down")
     finally:
+        if main_task.done() and not main_task.cancelled():
+            main_task.exception()  # run() has logged it: asyncio is not to report it again
         loop.close()
 
 

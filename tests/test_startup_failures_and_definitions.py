@@ -4,6 +4,7 @@ a loop without signal support) and work-mode definitions with non-finite numbers
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 import signal
 import threading
@@ -127,6 +128,17 @@ def test_mqtt_gives_up_exits_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_mod(monkeypatch, main_mod)
     status = _exit_status(main_mod)
     assert status != "exit 0", status
+
+
+def test_a_failed_start_is_reported_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """asyncio adds its own error for a failed task nobody read, once the task is collected."""
+    _patch_mod(monkeypatch, main_mod)
+    assert _exit_status(main_mod) == "SystemExit(1)"
+    gc.collect()
+    assert "Stopping after an error" in caplog.text
+    assert "never retrieved" not in caplog.text
 
 
 def _run_in(thread: bool, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
