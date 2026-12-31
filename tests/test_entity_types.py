@@ -1,5 +1,7 @@
 """Tests for switch, sensor, button, and select entity types."""
 
+import pytest
+
 from app.device.device import Device
 from app.hass.button import build_request_data_button_config
 from app.hass.select import build_scene_select_config
@@ -151,7 +153,21 @@ class TestSwitchStatePayload:
     def test_no_state(self) -> None:
         device = _make_device()
         # No http_device_state set
-        assert build_switch_state_payload(device, "gradientToggle") == "OFF"
+        assert build_switch_state_payload(device, "gradientToggle") is None
+
+    @pytest.mark.parametrize("value", [None, ""])
+    def test_a_switch_the_cloud_does_not_report(self, value: object) -> None:
+        device = _make_device()
+        cap = DeviceCapabilityState(
+            kind=DeviceCapabilityKind.TOGGLE,
+            instance="gradientToggle",
+            state={"value": value},
+        )
+        device.set_http_device_state(
+            HttpDeviceState(sku="H7160", device=device.id, capabilities=[cap])
+        )
+        assert build_switch_state_payload(device, "gradientToggle") is None
+        assert build_switch_state_payload(device, "nightlightToggle") is None
 
 
 class TestStatusSensorConfig:

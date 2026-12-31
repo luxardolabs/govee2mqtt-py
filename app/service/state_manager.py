@@ -6,7 +6,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from app.device.device import Device
+from app.device.device import CLOUD_SETTLE_TIME, Device
 from app.device.quirks import resolve_quirk
 from app.platform_api.client import GoveeApiClient
 from app.platform_api.models import DeviceType, HttpDeviceInfo
@@ -28,6 +28,16 @@ LAN_POLL_TIMEOUT = 3.0
 # A device only LAN replies named is dropped after this many polls in a row without an answer:
 # its address may be forged, and each poll sends that address several datagrams.
 MAX_SILENT_LAN_POLLS = 3
+
+# A device is no longer used once this many account re-reads in a row do not list it: one
+# incomplete answer from the cloud must not take away a device that works.
+MAX_MISSED_ACCOUNT_READS = 3
+
+# A light read over the LAN or IoT has its extra switches read from the cloud this often, in
+# seconds: neither of the two reports them, and every cloud read costs the account's daily quota.
+SWITCH_READ_INTERVAL = 1800.0
+# ... and this soon after a failed read
+SWITCH_READ_RETRY = 300.0
 
 # The colour-temperature range for a device with no quirk and no Platform API
 # capability to say otherwise (the quirks table's default).
@@ -60,6 +70,13 @@ class StateManager:
         self._pending_reads: dict[str, asyncio.Task[bool]] = {}
         self._read_locks: dict[str, asyncio.Lock] = {}
         self._read_tasks: set[asyncio.Task[bool]] = set()  # queued and running reads
+        self._light_reads: set[str] = (
+            set()
+        )  # pending reads that also count for the light
+        self._switch_read_due: dict[
+            str, float
+        ] = {}  # loop time of the next switch read
+        self._removed_ids: set[str] = set()  # left the account while the bridge runs
         self._closed = False
 
     @property
@@ -141,8 +158,10 @@ class StateManager:
         """Fetch device list from the Platform API and update registry."""
         logger.info("Querying platform API for device list")
         devices = await self._api_client.get_devices()
+        self._count_missing_devices({info.device for info in devices})
         skipped = 0
         for info in devices:
+            self._removed_ids.discard(info.device)
             if info.sku in self.VIRTUAL_SKUS:
                 skipped += 1
                 continue
@@ -166,6 +185,26 @@ class StateManager:
             skipped,
         )
 
+    def _count_missing_devices(self, listed: set[str]) -> None:
+        """Stop using a device that MAX_MISSED_ACCOUNT_READS re-reads in a row do not list."""
+        for device in self.all_devices():
+            if device.http_device_info is None:
+                continue
+            if device.id in listed or device.id in self._api_client.listed_device_ids:
+                device.missed_account_reads = 0
+                continue
+            device.missed_account_reads += 1
+            if device.missed_account_reads >= MAX_MISSED_ACCOUNT_READS:
+                logger.warning(
+                    "No longer using %s: the account does not list it", device
+                )
+                self._removed_ids.add(device.id)
+                self._drop(device)
+
+    def was_removed(self, device_id: str) -> bool:
+        """Whether the account listed *device_id* earlier in this run and has stopped."""
+        return device_id in self._removed_ids
+
     # ------------------------------------------------------------------
     # LAN helpers
     # ------------------------------------------------------------------
@@ -186,6 +225,11 @@ class StateManager:
             and device.undoc_device_topic is not None
             and (quirk is None or quirk.iot_api_supported)
         )
+
+    def _can_use_iot_as_light(self, device: Device) -> bool:
+        """IoT brightness and color commands are for lights: an appliance's own controls
+        go through the cloud, which refuses the ones it does not have."""
+        return device.device_type() == DeviceType.LIGHT and self._can_use_iot(device)
 
     # ------------------------------------------------------------------
     # Polling
@@ -246,7 +290,30 @@ class StateManager:
             return False
         return await self._read_platform_state(device)
 
-    async def _read_platform_state(self, device: Device) -> bool:
+    def _switch_read_is_due(self, device: Device) -> bool:
+        return (
+            device.has_extra_switches()
+            and device.device_type() == DeviceType.LIGHT
+            and (self._can_use_lan(device) or self._can_use_iot(device))
+            and asyncio.get_running_loop().time()
+            >= self._switch_read_due.get(device.id, 0.0)
+        )
+
+    async def read_due_switches(self) -> list[Device]:
+        """Read the extra switches of the lights whose turn it is; returns those read."""
+        gate = asyncio.Semaphore(POLL_CONCURRENCY)
+
+        async def read_one(device: Device) -> bool:
+            async with gate:
+                return await self._read_platform_state(device, switches_only=True)
+
+        due = [d for d in self.all_devices() if self._switch_read_is_due(d)]
+        results = await asyncio.gather(*(read_one(device) for device in due))
+        return [device for device, read in zip(due, results, strict=True) if read]
+
+    async def _read_platform_state(
+        self, device: Device, *, switches_only: bool = False
+    ) -> bool:
         """Read *device*'s state from the Platform API through its one queued read.
 
         Every request (periodic poll, refresh, post-command refresh) joins the
@@ -257,6 +324,8 @@ class StateManager:
         """
         if self._closed:
             return False
+        if not switches_only:
+            self._light_reads.add(device.id)
         pending = self._pending_reads.get(device.id)
         if pending is None or pending.done():
             pending = asyncio.create_task(self._queued_read(device))
@@ -287,7 +356,10 @@ class StateManager:
             # The read starts now: a later request queues the next one.
             if self._pending_reads.get(device.id) is asyncio.current_task():
                 del self._pending_reads[device.id]
-            self._platform_read_at[device.id] = loop.time()
+            started = loop.time()
+            self._platform_read_at[device.id] = started
+            switches_only = device.id not in self._light_reads
+            self._light_reads.discard(device.id)
             info = device.http_device_info
             if info is None:
                 return False
@@ -295,9 +367,14 @@ class StateManager:
                 state = await self._api_client.get_device_state(info)
             except Exception as exc:
                 logger.warning("Failed to poll %s: %s", device, exc)
+                if switches_only:
+                    self._switch_read_due[device.id] = loop.time() + SWITCH_READ_RETRY
                 return False
-            device.set_http_device_state(state)
-            device.set_last_polled()
+            device.set_http_device_state(state, switches_only=switches_only)
+            if self._switch_read_due.get(device.id, 0.0) <= started:
+                self._switch_read_due[device.id] = started + SWITCH_READ_INTERVAL
+            if not switches_only:
+                device.set_last_polled()
             return True
 
     async def poll_all_devices(self) -> None:
@@ -331,8 +408,10 @@ class StateManager:
 
     def forget_lan_only_device(self, device: Device) -> None:
         """Drop a device only LAN replies named, so it is sent nothing until it replies again."""
-        if device.http_device_info is not None:
-            return
+        if device.http_device_info is None:
+            self._drop(device)
+
+    def _drop(self, device: Device) -> None:
         device.clear_lan_device()
         self._devices.pop(device.id, None)
         if self._lan_client is not None:
@@ -408,7 +487,7 @@ class StateManager:
                         exc_info=True,
                     )
 
-            if self._can_use_iot(device):
+            if self._can_use_iot_as_light(device):
                 try:
                     assert self._iot_client is not None
                     assert device.undoc_device_topic is not None
@@ -448,7 +527,7 @@ class StateManager:
                         exc_info=True,
                     )
 
-            if self._can_use_iot(device):
+            if self._can_use_iot_as_light(device):
                 try:
                     assert self._iot_client is not None
                     assert device.undoc_device_topic is not None
@@ -491,7 +570,7 @@ class StateManager:
                         exc_info=True,
                     )
 
-            if self._can_use_iot(device):
+            if self._can_use_iot_as_light(device):
                 try:
                     assert self._iot_client is not None
                     assert device.undoc_device_topic is not None
@@ -518,6 +597,11 @@ class StateManager:
         async with lock:
             info = self._get_http_info(device)
             await self._api_client.set_toggle_state(info, instance, on)
+            device.remember_switch(instance, on)
+            # The cloud may report the old position for a while
+            self._switch_read_due[device.id] = (
+                asyncio.get_running_loop().time() + CLOUD_SETTLE_TIME.total_seconds()
+            )
 
     async def device_set_scene(self, device: Device, scene: str) -> None:
         """Scenes always go through Platform API (LAN scenes need BLE encoding)."""
@@ -609,7 +693,7 @@ class StateManager:
             if device is not None:
                 device.undoc_device_topic = topic
                 matched += 1
-                logger.debug("IoT topic for %s: %s", device, topic)
+                logger.debug("IoT topic found for %s", device)
 
         logger.info(
             "Matched %d/%d undoc devices to IoT topics",

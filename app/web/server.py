@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import socket
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -57,6 +58,7 @@ def device_to_json(device: Device) -> dict[str, Any]:
     if state is not None:
         result["state"] = {
             "on": state.on,
+            "online": state.online,
             "brightness": state.brightness,
             "color": {"r": state.color.r, "g": state.color.g, "b": state.color.b},
             "kelvin": state.kelvin,
@@ -74,17 +76,17 @@ def parse_color_hex(hex_str: str) -> tuple[int, int, int]:
     Raises ValueError on invalid input.
     """
     hex_str = hex_str.lstrip("#")
-    if len(hex_str) != 6:
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", hex_str):
         raise ValueError(f"Invalid hex color: must be 6 hex digits, got '{hex_str}'")
-    try:
-        r = int(hex_str[0:2], 16)
-        g = int(hex_str[2:4], 16)
-        b = int(hex_str[4:6], 16)
-    except ValueError as exc:
-        raise ValueError(
-            f"Invalid hex color: '{hex_str}' contains non-hex characters"
-        ) from exc
+    r, g, b = bytes.fromhex(hex_str)
     return r, g, b
+
+
+def _parse_number(text: str) -> int:
+    """A plain whole number, sign allowed: int() alone also takes "1_0" and " 10 "."""
+    if not re.fullmatch(r"-?[0-9]{1,9}", text):
+        raise ValueError(f"not a whole number: {text[:32]!r}")
+    return int(text)
 
 
 def _canonical_host(host: str) -> str:
@@ -205,6 +207,9 @@ async def _set_security_headers(
     _request: web.Request, response: web.StreamResponse
 ) -> None:
     response.headers.update(SECURITY_HEADERS)
+    # A browser otherwise reuses the page's files unasked for a tenth of their age, and after an
+    # upgrade runs the old script against the new bridge. Unchanged files answer 304.
+    response.headers.setdefault("Cache-Control", "no-cache")
 
 
 def _build_app(
@@ -294,7 +299,7 @@ async def handle_power(request: web.Request) -> web.Response:
 async def handle_brightness(request: web.Request) -> web.Response:
     device = _resolve_device(request)
     try:
-        level = int(request.match_info["level"])
+        level = _parse_number(request.match_info["level"])
     except ValueError as exc:
         raise web.HTTPBadRequest(text="brightness must be an integer") from exc
     if not 0 <= level <= 100:
@@ -310,7 +315,7 @@ async def handle_brightness(request: web.Request) -> web.Response:
 async def handle_colortemp(request: web.Request) -> web.Response:
     device = _resolve_device(request)
     try:
-        kelvin = int(request.match_info["kelvin"])
+        kelvin = _parse_number(request.match_info["kelvin"])
     except ValueError as exc:
         raise web.HTTPBadRequest(text="kelvin must be an integer") from exc
     if not 1000 <= kelvin <= 10000:

@@ -59,6 +59,8 @@ from app.hass.temperature import (
 from app.hass.topics import topic_safe_string
 from app.hass.work_mode import ParsedWorkMode
 from app.platform_api.models import (
+    LIGHT_HANDLED_INSTANCES,
+    TOGGLE_KINDS,
     DeviceCapability,
     DeviceCapabilityKind,
     DeviceType,
@@ -71,17 +73,6 @@ HASS_REGISTER_DELAY = 15  # seconds
 
 # A capability instance becomes one MQTT topic level.
 _TOPIC_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]+")
-
-# Capability kinds that represent toggles (switch entities)
-_TOGGLE_KINDS = {DeviceCapabilityKind.TOGGLE, DeviceCapabilityKind.ON_OFF}
-
-# Instances handled by the light entity — don't create switches for these
-_LIGHT_HANDLED_INSTANCES = {
-    "powerSwitch",
-    "brightness",
-    "colorRgb",
-    "colorTemperatureK",
-}
 
 # Device types that get humidifier entities
 _HUMIDIFIER_DEVICE_TYPES = {DeviceType.HUMIDIFIER, DeviceType.DEHUMIDIFIER}
@@ -131,6 +122,14 @@ class HassRouter:
             if d.http_device_info
         )
 
+    def forget_removed_devices(self) -> None:
+        """Forget the registration of devices no longer in use, so a returning one registers."""
+        self._registered_names = {
+            device_id: name
+            for device_id, name in self._registered_names.items()
+            if self.state_manager.get_device_by_id(device_id) is not None
+        }
+
     async def register_with_hass(self) -> None:
         """Publish discovery configs, mark online, and publish initial state."""
         devices = self.state_manager.all_devices()
@@ -172,10 +171,7 @@ class HassRouter:
         # Publish initial state for all entities
         for device in light_devices:
             try:
-                state_payload = build_light_state_payload(device)
-                await self.mqtt.publish_json(
-                    f"gv2mqtt/light/{device.topic_safe_id()}/state", state_payload
-                )
+                await self._publish_light_state(device)
             except Exception:
                 logger.exception("Could not publish the light state of %s", device)
 
@@ -253,8 +249,8 @@ class HassRouter:
                     )
                     continue
                 if (
-                    cap.kind in _TOGGLE_KINDS
-                    and cap.instance not in _LIGHT_HANDLED_INSTANCES
+                    cap.kind in TOGGLE_KINDS
+                    and cap.instance not in LIGHT_HANDLED_INSTANCES
                 ):
                     sw_config = build_switch_discovery_config(device, cap.instance)
                     disco_topic = (
@@ -459,10 +455,11 @@ class HassRouter:
 
         # Switch states
         for instance in regs.get("switch", []):
-            state = build_switch_state_payload(device, instance)
-            await self.mqtt.publish(
-                f"gv2mqtt/switch/{topic_id}/state/{instance}", state
-            )
+            switch_state = build_switch_state_payload(device, instance)
+            if switch_state is not None:
+                await self.mqtt.publish(
+                    f"gv2mqtt/switch/{topic_id}/state/{instance}", switch_state
+                )
 
         # Property sensor states
         for instance in regs.get("sensor", []):
@@ -538,15 +535,19 @@ class HassRouter:
     async def notify_device_state(self, device: Device) -> None:
         """Publish current state for a device."""
         if device.device_type() == DeviceType.LIGHT:
-            state_payload = build_light_state_payload(device)
-            topic_id = device.topic_safe_id()
-            await self.mqtt.publish_json(
-                f"gv2mqtt/light/{topic_id}/state", state_payload
-            )
+            await self._publish_light_state(device)
 
         # Always publish extra entity states if registered
         if device.id in self._registrations:
             await self._publish_extra_entity_states(device)
+
+    async def _publish_light_state(self, device: Device) -> None:
+        """Publish a light's state; Home Assistant shows "unknown" until it has been read."""
+        payload = build_light_state_payload(device)
+        if payload is not None:
+            await self.mqtt.publish_json(
+                f"gv2mqtt/light/{device.topic_safe_id()}/state", payload
+            )
 
     async def notify_all_states(self) -> None:
         """Publish state for all devices."""
@@ -581,7 +582,8 @@ class HassRouter:
         is_light = device.device_type() == DeviceType.LIGHT
 
         # A command without a state is an implicit ON.
-        state_str = str(command.get("state") or "ON").strip().upper()
+        state = command.get("state")
+        state_str = "ON" if state is None else str(state).strip().upper()
         if state_str not in {"ON", "OFF"}:
             logger.warning("Ignoring a light command with state %r", state_str)
             return
@@ -636,6 +638,8 @@ class HassRouter:
 
         except Exception as exc:
             logger.exception("Error handling command for %s: %s", device, exc)
+            # Part of it may have been carried out
+            await self._post_command_state_update(device)
 
     async def handle_segment_command(
         self, topic_id: str, segment: int, payload: str
@@ -657,10 +661,11 @@ class HassRouter:
         try:
             brightness = command.get("brightness")
             color = command.get("color")
-            state_str = str(command.get("state") or "ON").strip().upper()
+            state = command.get("state")
+            state_str = "ON" if state is None else str(state).strip().upper()
 
             # Don't send power off to segments (powers on rest of device)
-            if state_str == "OFF":
+            if state_str != "ON":
                 return
 
             if brightness is not None:

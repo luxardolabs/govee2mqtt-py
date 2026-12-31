@@ -6,14 +6,15 @@ hold back every later command, LAN lights included.
 
 import asyncio
 import logging
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 
 logger = logging.getLogger(__name__)
 
-# Messages one device may have waiting. An automation that sends faster than the device answers
-# reaches it, and then the oldest gives way: the latest command is the one that counts.
-MAX_WAITING_PER_DEVICE = 64
+# Messages one device may have waiting: more than a scene that sets every segment of the longest
+# strip (app.hass.light.MAX_SEGMENTS). An automation that sends faster than the device answers
+# reaches it, and then the oldest message with a later one on its own topic gives way.
+MAX_WAITING_PER_DEVICE = 256
 
 # The entity kinds whose topics read gv2mqtt/<kind>/<device>/...; the others name the device first.
 _ENTITY_KINDS = frozenset({"light", "switch", "number", "humidifier"})
@@ -29,6 +30,15 @@ def device_key(topic: str) -> str:
     return levels[1]
 
 
+def _oldest_superseded(waiting: deque[tuple[str, str]]) -> int:
+    """The oldest message that a later one on its topic replaces, or the oldest of all."""
+    later = Counter(topic for topic, _ in waiting)
+    for index, (topic, _) in enumerate(waiting):
+        if later[topic] > 1:
+            return index
+    return 0
+
+
 class CommandQueue:
     """One worker task per device that has messages waiting."""
 
@@ -40,12 +50,13 @@ class CommandQueue:
     def put(self, topic: str, payload: str) -> None:
         key = device_key(topic)
         waiting = self._waiting.setdefault(key, deque())
-        if len(waiting) >= MAX_WAITING_PER_DEVICE:
-            dropped, _ = waiting.popleft()
-            logger.warning(
-                "Dropping the oldest of %d waiting: %s", len(waiting), dropped
-            )
         waiting.append((topic, payload))
+        if len(waiting) > MAX_WAITING_PER_DEVICE:
+            index = _oldest_superseded(waiting)
+            logger.warning(
+                "Dropping one of %d waiting: %s", len(waiting), waiting[index][0]
+            )
+            del waiting[index]
         if key not in self._workers:
             self._workers[key] = asyncio.create_task(self._work(key, waiting))
 

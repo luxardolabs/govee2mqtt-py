@@ -24,7 +24,8 @@ Govee Devices ◄── LAN API (UDP multicast) ──────────�
 1. **Discovery** — On startup, the service queries the Govee Platform API for all devices on your account. LAN-capable devices are also discovered via UDP multicast.
 1. **HA Registration** — Each device is registered with Home Assistant via MQTT discovery. Entity types (light, switch, sensor, etc.) are created based on the device's capabilities.
 1. **Control** — Commands from HA are sent to devices via LAN first (fast, local), falling back to the Platform API if LAN isn't available.
-1. **State** — Device state is updated via IoT push (if configured with Govee credentials) or by polling the Platform API every 30 seconds.
+1. **State** — Device state is updated via IoT push (if configured with Govee credentials) or by polling the Platform API every 30 seconds. Home Assistant shows a light as unknown until the bridge has read it. A light's extra switches, such as the gradient toggle, are reported only by the cloud: for a light read over LAN or IoT, the bridge reads them every 30 minutes and after each change.
+1. **Account changes** — The bridge reads your account's device list again every 10 minutes. A new or renamed device appears without a restart. A device missing from three reads in a row is no longer polled or controlled; its Home Assistant entry stays until you delete it.
 
 ## Quick Start
 
@@ -101,7 +102,7 @@ Any client that can publish to your MQTT broker controls your devices: the bridg
 
 ## LAN Control
 
-Govee's LAN API has no authentication, so the bridge treats every LAN reply as a claim to check. Only lights use LAN control: any other device the account lists (heaters, humidifiers, appliances) is always controlled through the cloud. A light's LAN address is the one that answers a direct scan with that light's id. When a reply names a known light from a new address, the bridge asks both addresses again, and the light moves only when the new address answers as it and the old one no longer does. LAN control of lights trusts the hosts on your LAN: a host that forges LAN replies (spoofed sender addresses included) can redirect or block the bridge's LAN control of a light, which it could already do by sending your lights commands directly. It cannot move a heater, humidifier or appliance off the cloud, make the bridge send it more than one packet per reply, or affect the web UI or Home Assistant beyond that light.
+Govee's LAN API has no authentication, so the bridge treats every LAN reply as a claim to check. Only lights use LAN control: any other device the account lists (heaters, humidifiers, appliances) is always controlled through the cloud. A light's LAN address is one that has answered the bridge's status request; until it does, commands go through the cloud. When a reply names a known light from a new address, the bridge asks both addresses again, and the light moves only when the new address answers as it and the old one no longer does. LAN control of lights trusts the hosts on your LAN: a host that forges LAN replies (spoofed sender addresses included) can redirect or block the bridge's LAN control of a light, which it could already do by sending your lights commands directly. It cannot move a heater, humidifier or appliance off the cloud, make the bridge send it more than one packet per reply, or affect the web UI or Home Assistant beyond that light.
 
 ## LAN Scanning
 

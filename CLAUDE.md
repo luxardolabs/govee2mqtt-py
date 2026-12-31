@@ -117,10 +117,13 @@ Burn-down tracker: this repo's LuxPM project. Never put tracker keys in commit m
 - `EnumOption.name` must default to `""` — Array segment options have no name field
 - LAN and Platform API brightness are both 0-100 (`build_brightness_command` clamps)
 - LAN replies are untrusted (any LAN host can send them): a scan reply is addressed at its UDP source, never its `ip` field; the id must be a MAC; a devStatus is coerced to clamped ints
-- Only lights take a LAN address; a known light moves only when the new address answers a unicast scan as it and the old one does not (`LanClient._handle_scan_response`)
+- Only lights take a LAN address, set once it answers a status request (`on_device_discovered` in `main.py`); a known light moves only when the new address answers a unicast scan as it and the old one does not (`LanClient._handle_scan_response`)
 - Platform API state reads go through one queued read per device (`StateManager._read_platform_state`); MQTT refreshes run in the background so dispatch never waits on one
 - LAN status responses come back on port 4002, not the sender's ephemeral port
 - Kelvin/mired roundtrip has ~35K error at 6500K (integer division)
 - Assets path: checks `Path("assets")` relative to CWD first (Docker), falls back to source-relative (dev)
+- Only the cloud reports a light's extra switches: `StateManager.read_due_switches` reads them, with `switches_only` so the cloud's older power and color never replace what LAN or IoT said
+- A device missing from 3 account re-reads is dropped (`_count_missing_devices`), and its LAN replies are refused until the account lists it again
+- An unread light or switch publishes nothing: its payload builder returns None
 - Scene tracking: active scene cleared when color/kelvin changes (Govee doesn't report active scene)
-- `_LIGHT_HANDLED_INSTANCES` in router prevents creating switch entities for powerSwitch/brightness/etc.
+- `LIGHT_HANDLED_INSTANCES` in `platform_api/models.py` prevents creating switch entities for powerSwitch/brightness/etc.

@@ -438,6 +438,17 @@ async def test_a_failed_humidifier_command_shows_the_real_value_again() -> None:
     assert _last(mqtt, f"gv2mqtt/humidifier/{MIST_TOPIC}/notify-target") == "60"
 
 
+async def test_a_failed_humidifier_mode_shows_the_real_mode_again() -> None:
+    sm, router, mqtt, api = _rig()
+    dev = _add(sm, MIST_ID, _mist_caps(), DeviceType.HUMIDIFIER, sku="H7141")
+    await router.register_with_hass()
+    dev.set_http_device_state(_mist_state(mode=3, humidity=60))
+    mqtt.published.clear()
+    api.set_work_mode.side_effect = RuntimeError("refused")
+    await router.handle_humidifier_set_mode(MIST_TOPIC, "Manual")
+    assert _last(mqtt, f"gv2mqtt/humidifier/{MIST_TOPIC}/notify-mode") == "Auto"
+
+
 # --------------------------------------------------------- commands queue per device
 
 

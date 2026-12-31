@@ -1,0 +1,5 @@
+- **Say that a light shows as unknown until it has been read.** Home Assistant used to show it as off for about 20 seconds after a restart.
+- **Say that devices follow the Govee account without a restart.** A new or renamed device appears within about 10 minutes. A device missing from three reads in a row (about 30 minutes) is no longer polled or controlled; its Home Assistant entry stays until you delete it.
+- **Say that a light's extra switches now show their real position with LAN or IoT.** They are read from the cloud every 30 minutes and after each change: 48 calls a day per light that has one.
+- **Say that a LAN light is controlled over the LAN once it answers a status request**, and through the cloud until then.
+- **Say that an unreadable yes/no setting is treated as no, with a warning in the log.** `true`, `on` and `yes` are read as yes.

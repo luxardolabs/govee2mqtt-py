@@ -42,12 +42,12 @@ def build_switch_discovery_config(
     }
 
 
-def build_switch_state_payload(device: Device, instance: str) -> str:
-    """Return 'ON' or 'OFF' for a toggle capability's current state."""
-    if device.http_device_state:
-        cap_state = device.http_device_state.capability_by_instance(instance)
-        if cap_state and isinstance(cap_state.state, dict):
-            val = cap_state.state.get("value")
-            if finite_int(val):
-                return "ON"
-    return "OFF"
+def build_switch_state_payload(device: Device, instance: str) -> str | None:
+    """'ON' or 'OFF' as the cloud last reported the toggle, or None until it has."""
+    if device.http_device_state is None:
+        return None
+    cap = device.http_device_state.capability_by_instance(instance)
+    value = cap.state.get("value") if cap and isinstance(cap.state, dict) else None
+    if value is None or value == "":
+        return None
+    return "ON" if finite_int(value) else "OFF"

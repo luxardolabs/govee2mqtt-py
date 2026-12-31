@@ -23,12 +23,12 @@ from app.iot_api.client import (
     download_amazon_root_ca,
     extract_p12_to_pem,
 )
-from app.iot_api.models import IotStatePacket, merge_iot_state
+from app.iot_api.models import IotStatePacket
 from app.lan_api.client import LanClient
 from app.lan_api.models import LanDevice
 from app.platform_api.client import GoveeApiClient
 from app.platform_api.models import DeviceType
-from app.service.state_manager import StateManager
+from app.service.state_manager import LAN_POLL_TIMEOUT, StateManager
 from app.undoc_api.client import GoveeUndocApi
 from app.web.server import start_web_server
 
@@ -44,7 +44,11 @@ MAX_LAN_ONLY_DEVICES = 32
 # A newly found device is sent ONE status request, and is bound only when it answers:
 # the sender may be forged, so the bridge must not send it a stream of datagrams. A real
 # light that misses the request is asked again after the next scan.
-LAN_PROBE_TIMEOUT = 1.0
+# It gets as long as a poll gives it, so a light slow to answer is not left to the cloud.
+LAN_PROBE_TIMEOUT = LAN_POLL_TIMEOUT
+
+# How often to look for lights whose extra switches are due a cloud read, in seconds.
+SWITCH_CHECK_INTERVAL = 5
 
 
 async def periodic_state_poll(state_manager: StateManager, router: HassRouter) -> None:
@@ -68,12 +72,24 @@ async def periodic_device_discovery(
         await asyncio.sleep(DISCOVERY_INTERVAL)
         try:
             await state_manager.enumerate_devices()
+            router.forget_removed_devices()
             if router.has_unregistered_devices():
                 if state_manager.iot_client is not None:
                     await state_manager.enumerate_undoc_devices()
                 await router.register_with_hass()
         except Exception as exc:
             logger.exception("Error in periodic device discovery: %s", exc)
+
+
+async def periodic_switch_read(state_manager: StateManager, router: HassRouter) -> None:
+    """Read and publish the extra switches of lights whose polls do not carry them."""
+    while True:
+        try:
+            for device in await state_manager.read_due_switches():
+                await router.notify_device_state(device)
+        except Exception as exc:
+            logger.exception("Error reading the lights' extra switches: %s", exc)
+        await asyncio.sleep(SWITCH_CHECK_INTERVAL)
 
 
 async def mqtt_message_loop(mqtt: MqttClient, router: HassRouter) -> None:
@@ -104,19 +120,27 @@ async def start_lan_client(
 
     refusals = LogLimit()
 
-    async def on_device_discovered(lan_dev: LanDevice) -> bool:
+    def may_bind(lan_dev: LanDevice) -> bool:
+        """Whether the account leaves room for this reply to be the device it names."""
         device = state_manager.get_device_by_id(lan_dev.device)
-        if device is None and state_manager.topic_id_taken(lan_dev.device):
-            # Another device already owns this id's MQTT topics: commands and state
-            # for it must not be shared with a LAN reply.
-            if refusals.allows("topic-id-taken"):
-                logger.warning(
-                    "Ignoring LAN device %s at %s: its topic id belongs to another device",
-                    lan_dev.device,
-                    lan_dev.ip,
-                )
+        if state_manager.was_removed(lan_dev.device):
+            logger.debug(
+                "Ignoring LAN reply from %s: %s left the account",
+                lan_dev.ip,
+                lan_dev.device,
+            )
             return False
         if device is None:
+            if state_manager.topic_id_taken(lan_dev.device):
+                # Another device already owns this id's MQTT topics: commands and state
+                # for it must not be shared with a LAN reply.
+                if refusals.allows("topic-id-taken"):
+                    logger.warning(
+                        "Ignoring LAN device %s at %s: its topic id belongs to another device",
+                        lan_dev.device,
+                        lan_dev.ip,
+                    )
+                return False
             if state_manager.lan_only_device_count() >= MAX_LAN_ONLY_DEVICES:
                 if refusals.allows("too-many-lan-only"):
                     logger.warning(
@@ -126,19 +150,16 @@ async def start_lan_client(
                         MAX_LAN_ONLY_DEVICES,
                     )
                 return False
-            # A LAN device the account does not list: create it from LAN info
-            device = state_manager.get_or_create_device(lan_dev.sku, lan_dev.device)
-        elif (
-            device.http_device_info is not None
-            and device.http_device_info.device_type != DeviceType.LIGHT
-        ):
+            return True
+        info = device.http_device_info
+        if info is not None and info.device_type != DeviceType.LIGHT:
             # Govee's LAN API covers lights only: any other account device is
             # controlled through the cloud, whatever a LAN reply claims.
             logger.debug(
                 "Ignoring LAN reply from %s for %s: not a light", lan_dev.ip, device
             )
             return False
-        elif device.http_device_info is not None and lan_dev.sku != device.sku:
+        if info is not None and lan_dev.sku != device.sku:
             # The account knows this id as another model: the reply is not that device.
             if refusals.allows("another-model"):
                 logger.warning(
@@ -149,37 +170,42 @@ async def start_lan_client(
                     device.sku,
                 )
             return False
-        previous = device.lan_device
-        device.set_lan_device(lan_dev)
-        # Bound only once it answers
+        return True
+
+    async def on_device_discovered(lan_dev: LanDevice) -> bool:
+        if not may_bind(lan_dev):
+            return False
+        # A LAN device the account does not list is created from the reply, and
+        # forgotten again unless it answers.
+        device = state_manager.get_or_create_device(lan_dev.sku, lan_dev.device)
         status = None
         try:
             status = await lan_client.query_status(
                 lan_dev, timeout=LAN_PROBE_TIMEOUT, retry_interval=LAN_PROBE_TIMEOUT
             )
-            if device.lan_device is not lan_dev:
-                return False  # unbound meanwhile (an account re-read): not bound now
-            if status is not None:
-                device.set_lan_device_status(status)
-                logger.info("LAN discovered: %s at %s", device, lan_dev.ip)
-                logger.info(
-                    "  LAN status: on=%s brightness=%d color=rgb(%d,%d,%d) kelvin=%d",
-                    status.on,
-                    status.brightness,
-                    status.color.r,
-                    status.color.g,
-                    status.color.b,
-                    status.color_temperature_kelvin,
-                )
         except Exception as exc:
             logger.warning("Failed to get the LAN status of %s: %s", device, exc)
-        if status is None:
-            device.clear_lan_device()
-            if previous is not None:
-                device.set_lan_device(previous)  # it stays where it was
-            else:
+        if (
+            status is None
+            or state_manager.get_device_by_id(device.id) is not device
+            or not may_bind(lan_dev)  # the account may have been re-read meanwhile
+        ):
+            if device.lan_device is None:
                 state_manager.forget_lan_only_device(device)
             return False
+        device.set_lan_device(lan_dev)
+        device.set_lan_device_status(status)
+        device.silent_lan_polls = 0
+        logger.info("LAN discovered: %s at %s", device, lan_dev.ip)
+        logger.info(
+            "  LAN status: on=%s brightness=%d color=rgb(%d,%d,%d) kelvin=%d",
+            status.on,
+            status.brightness,
+            status.color.r,
+            status.color.g,
+            status.color.b,
+            status.color_temperature_kelvin,
+        )
         return True
 
     try:
@@ -255,8 +281,9 @@ async def start_iot_client(
         if device is None:
             return
 
-        new_status = merge_iot_state(device.iot_device_status, packet)
-        device.set_iot_device_status(new_status)
+        device.apply_iot_packet(packet)
+        new_status = device.iot_device_status
+        assert new_status is not None
         logger.debug(
             "IoT state update for %s: on=%s brightness=%d color=(%d,%d,%d) kelvin=%d",
             device,
@@ -403,6 +430,7 @@ async def run() -> None:
         tasks.append(
             asyncio.create_task(periodic_device_discovery(state_manager, router))
         )
+        tasks.append(asyncio.create_task(periodic_switch_read(state_manager, router)))
 
         # Run message loop (blocks until disconnected)
         await mqtt_message_loop(mqtt, router)

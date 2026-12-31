@@ -1,6 +1,6 @@
 // Govee2MQTT device dashboard.
 //
-// Every value from /api/devices (names, ids, IPs, colours) comes from the Govee
+// Every value from /api/devices (names, ids, IPs, colors) comes from the Govee
 // cloud or from LAN replies any host can send, so rows are built with DOM calls:
 // text goes in through textContent, attributes through setAttribute, and handlers
 // through addEventListener. Nothing from a device is ever parsed as HTML.
@@ -72,11 +72,12 @@ function bulbIcon(on) {
 // --- API ---
 // Reads are GET; anything that changes a device is a JSON POST (the server refuses
 // cross-site and non-JSON state changes).
-async function apiCall(url, method = 'GET') {
+async function apiCall(url, method = 'GET', timeoutMs = 0) {
   try {
     const init = method === 'GET' ? {} : {
       method, headers: { 'Content-Type': 'application/json' }, body: '{}',
     };
+    if (timeoutMs) init.signal = AbortSignal.timeout(timeoutMs);
     const resp = await fetch(url, init);
     if (!resp.ok) { console.error('API error:', resp.status); return null; }
     return await resp.json();
@@ -97,13 +98,24 @@ function deviceUrl(deviceId, suffix) {
 // bridge reports state read after the command (or OPTIMISTIC_MS pass), so the
 // row does not flick back to the value from before the command.
 const OPTIMISTIC_MS = 10000;
-const optimistic = new Map();  // device id -> { changes, at, since }
+// device id -> { changes, before (the values they replaced), at, since (the bridge's last
+// read before the command), pending (commands not answered yet) }
+const optimistic = new Map();
 
 function optimisticUpdate(deviceId, changes) {
-  const held = optimistic.get(deviceId);
   const device = devices.find(d => d.id === deviceId);
-  const since = held ? held.since : text(device && device.state ? device.state.updated : '');
-  optimistic.set(deviceId, { changes: Object.assign(held ? held.changes : {}, changes), at: Date.now(), since });
+  const held = optimistic.get(deviceId) || {
+    changes: {}, before: {}, pending: 0,
+    since: text(device && device.state ? device.state.updated : ''),
+  };
+  if (device && device.state) {
+    for (const key of Object.keys(changes)) {
+      if (!(key in held.before)) held.before[key] = device.state[key];
+    }
+  }
+  Object.assign(held.changes, changes);
+  held.at = Date.now();
+  optimistic.set(deviceId, held);
   if (device && device.state) {
     Object.assign(device.state, changes);
     renderTable();
@@ -115,32 +127,49 @@ function applyOptimistic(device) {
   if (!held) return;
   const s = device.state;
   const updated = s ? text(s.updated) : '';
-  if (Date.now() - held.at > OPTIMISTIC_MS || (updated !== '' && updated !== held.since)) {
+  const readSince = !held.pending && updated !== '' && updated !== held.since;
+  if (Date.now() - held.at > OPTIMISTIC_MS || readSince) {
     optimistic.delete(device.id);
   } else if (s && typeof s === 'object') {
     Object.assign(s, held.changes);
   }
 }
 
-// Send a command; when the bridge refuses it, the values shown for it are dropped
-// and the page says so until the next refresh shows the real state.
+// Send a command. The answer names the bridge's last read before it, which the page may not
+// have seen yet. When the bridge refuses the command or does not answer, the values from
+// before it are shown again and the page says so.
 const FAILED_MS = 10000;
 let failedUntil = 0;  // while set, the header says a command failed
 
 async function sendCommand(deviceId, suffix) {
+  const held = optimistic.get(deviceId);
+  if (held) held.pending += 1;
   const result = await apiCall(deviceUrl(deviceId, suffix), 'POST');
-  if (result === null) {
-    optimistic.delete(deviceId);
-    failedUntil = Date.now() + FAILED_MS;
-    // Rebuild every row, the one in use too, so the refused value is not left on screen.
-    await refreshDevices(true);
+  if (held) held.pending -= 1;
+  if (result !== null) {
+    if (held) held.since = text(result.state ? result.state.updated : '');
+    return;
   }
+  optimistic.delete(deviceId);
+  const device = devices.find(d => d.id === deviceId);
+  if (held && device && device.state) Object.assign(device.state, held.before);
+  failedUntil = Date.now() + FAILED_MS;
+  // Rebuild every row, the one in use too, so the refused value is not left on screen.
+  renderTable(true);
+  await refreshDevices(true);
 }
 
-function togglePower(deviceId, currentlyOn) {
-  const action = currentlyOn ? 'off' : 'on';
-  optimisticUpdate(deviceId, { on: !currentlyOn });
-  sendCommand(deviceId, 'power/' + action);
+// The last power command for a device whose state the bridge does not know, so that a
+// second press sends the opposite.
+const sentPower = new Map();
+
+function togglePower(deviceId) {
+  const device = devices.find(d => d.id === deviceId);
+  const known = Boolean(device && device.state);
+  const on = !(known ? device.state.on : sentPower.get(deviceId));
+  sentPower.set(deviceId, on);
+  optimisticUpdate(deviceId, { on });
+  sendCommand(deviceId, 'power/' + (on ? 'on' : 'off'));
 }
 
 function setColor(deviceId, hexColor) {
@@ -166,17 +195,18 @@ function setScene(deviceId, sceneName) {
 }
 
 // --- Scenes ---
-const sceneCache = new Map();
+// The bridge keeps each list, so asking it on every opening costs no cloud call. An empty
+// answer (the cloud failed) is asked for again on the next opening.
 async function populateScenes(selectEl, deviceId) {
   if (selectEl.dataset.loaded) return;
-  if (!sceneCache.has(deviceId)) {
-    const scenes = await apiCall(deviceUrl(deviceId, 'scenes'));
-    sceneCache.set(deviceId, (Array.isArray(scenes) ? scenes : []).filter(s => typeof s === 'string' && pathSafe(s)));
-  }
   selectEl.dataset.loaded = '1';
-  selectEl.replaceChildren(el('option', '', '-- scene --'));
-  selectEl.firstChild.value = '';
-  for (const s of sceneCache.get(deviceId)) {
+  const answer = await apiCall(deviceUrl(deviceId, 'scenes'));
+  const scenes = (Array.isArray(answer) ? answer : []).filter(s => typeof s === 'string' && pathSafe(s));
+  if (scenes.length === 0) {
+    delete selectEl.dataset.loaded;
+    return;
+  }
+  for (const s of scenes) {
     const opt = el('option', '', s);
     opt.value = s;
     selectEl.appendChild(opt);
@@ -185,14 +215,53 @@ async function populateScenes(selectEl, deviceId) {
 
 // --- Render ---
 function sourceBadge(source) {
-  if (source === 'LAN' || source === 'PLATFORM API') {
+  const names = { 'LAN': 'LAN', 'PLATFORM API': 'Cloud', 'IOT': 'IoT' };
+  if (Object.hasOwn(names, source)) {
     const lan = source === 'LAN';
     const badge = el('span', 'inline-flex items-center gap-1 text-[11px] ' + (lan ? 'text-emerald-400' : 'text-blue-400'));
     badge.appendChild(el('span', 'w-1.5 h-1.5 rounded-full ' + (lan ? 'bg-emerald-400' : 'bg-blue-400')));
-    badge.appendChild(document.createTextNode(lan ? 'LAN' : 'Cloud'));
+    badge.appendChild(document.createTextNode(names[source]));
     return badge;
   }
   return el('span', 'text-[11px] text-gray-600', '-');
+}
+
+// A slider being dragged keeps the position under the pointer.
+let pointerDown = false;
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, () => { pointerDown = false; }, true);
+}
+
+function showBrightness(cell, value, known) {
+  const slider = cell.querySelector('input');
+  const label = known ? value + '%' : '-';
+  slider.value = String(value);
+  slider.title = label;
+  cell.querySelector('span').textContent = label;
+}
+
+function showPower(toggle, isOn, known) {
+  toggle.className = 'toggle inline-block' + (isOn ? ' on' : '') + (known ? '' : ' unknown');
+  toggle.setAttribute('aria-checked', String(isOn));
+  toggle.title = known ? (isOn ? 'On' : 'Off') : 'Unknown: not read yet';
+}
+
+function showColor(swatch, hex, isOn) {
+  swatch.style.background = hex;
+  swatch.style.boxShadow = isOn ? '0 0 10px ' + hex + '40' : '';
+}
+
+// Update the cell in use in place, so the control in it keeps the focus.
+function updateCellInUse(cell, device) {
+  const s = device.state && typeof device.state === 'object' ? device.state : null;
+  const isOn = Boolean(s && s.on);
+  const toggle = cell.querySelector('.toggle');
+  const swatch = cell.querySelector('.color-swatch');
+  if (toggle) showPower(toggle, isOn, Boolean(s));
+  else if (swatch) showColor(swatch, rgbToHex(s ? s.color : null), isOn);
+  else if (cell.querySelector('input[type="range"]') && !pointerDown) {
+    showBrightness(cell, s ? clampInt(s.brightness, 0, 100) : 0, Boolean(s));
+  }
 }
 
 function renderDeviceRow(device) {
@@ -230,16 +299,20 @@ function renderDeviceRow(device) {
 
   // Power
   const powerCell = el('td', 'px-4 py-3 text-center');
-  const toggle = el('div', 'toggle inline-block' + (isOn ? ' on' : ''));
-  toggle.appendChild(el('div', 'knob'));
-  if (controllable) toggle.addEventListener('click', () => togglePower(id, isOn));
+  const toggle = el('button');
+  toggle.type = 'button';
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-label', 'Power of ' + text(device.name));
+  toggle.appendChild(el('span', 'knob'));
+  showPower(toggle, isOn, Boolean(s));
+  toggle.disabled = !controllable;
+  toggle.addEventListener('click', () => togglePower(id));
   powerCell.appendChild(toggle);
 
-  // Colour
+  // Color
   const colorCell = el('td', 'px-4 py-3 text-center');
   const swatch = el('div', 'color-swatch inline-block');
-  swatch.style.background = hex;
-  if (isOn) swatch.style.boxShadow = '0 0 10px ' + hex + '40';
+  showColor(swatch, hex, isOn);
   const picker = el('input');
   picker.type = 'color';
   picker.value = hex;
@@ -256,12 +329,14 @@ function renderDeviceRow(device) {
   slider.type = 'range';
   slider.min = '0';
   slider.max = '100';
-  slider.value = String(brightness);
-  slider.title = brightness + '%';
   slider.disabled = !controllable;
+  // A touch does not focus the slider, and only a focused control outlives a refresh.
+  slider.addEventListener('pointerdown', () => { pointerDown = true; slider.focus(); });
+  slider.addEventListener('input', () => showBrightness(brightCell, slider.value, true));
   slider.addEventListener('change', () => setBrightness(id, slider.value));
-  brightWrap.append(slider, el('span', 'text-[11px] text-gray-500 w-8 text-right font-mono', brightness + '%'));
+  brightWrap.append(slider, el('span', 'text-[11px] text-gray-500 w-8 text-right font-mono'));
   brightCell.appendChild(brightWrap);
+  showBrightness(brightCell, brightness, Boolean(s));
 
   // Scene
   const sceneCell = el('td', 'px-4 py-3 text-center');
@@ -305,7 +380,7 @@ function renderTable(rebuildAll = false) {
   // A control in use (an open scene list, a dragged slider) keeps its row; every
   // other row is rebuilt from the latest state.
   const active = document.activeElement;
-  const inUse = !rebuildAll && active && active.matches && active.matches('select, input') && tbody.contains(active)
+  const inUse = !rebuildAll && active && active.matches && active.matches('select, input, button') && tbody.contains(active)
     ? active.closest('tr') : null;
   const keepAt = inUse ? devices.findIndex(d => text(d.id) === inUse.dataset.deviceId) : -1;
   if (keepAt < 0) {
@@ -318,6 +393,7 @@ function renderTable(rebuildAll = false) {
   Array.from(inUse.children).forEach((cell, i) => {
     if (cell !== focusedCell && freshCells[i]) cell.replaceWith(freshCells[i]);
   });
+  updateCellInUse(focusedCell, devices[keepAt]);
   inUse.className = fresh.className;
   for (const row of Array.from(tbody.children)) {
     if (row !== inUse) row.remove();
@@ -326,8 +402,11 @@ function renderTable(rebuildAll = false) {
   inUse.after(...devices.slice(keepAt + 1).map(renderDeviceRow));
 }
 
+// A bridge that stops answering is shown as disconnected after this long.
+const REFRESH_TIMEOUT_MS = 8000;
+
 async function refreshDevices(rebuildAll = false) {
-  const data = await apiCall('/api/devices');
+  const data = await apiCall('/api/devices', 'GET', REFRESH_TIMEOUT_MS);
   if (!Array.isArray(data)) {
     document.getElementById('status-dot').className = 'w-2 h-2 rounded-full bg-red-500';
     document.getElementById('status-text').textContent = 'Disconnected';

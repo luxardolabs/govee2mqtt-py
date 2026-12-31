@@ -65,6 +65,8 @@ class GoveeApiClient:
             headers={"Govee-API-Key": api_key},
             timeout=TIMEOUT,
         )
+        # Every id in the last device list, an entry the bridge could not read included
+        self.listed_device_ids: frozenset[str] = frozenset()
         # device id -> (monotonic expiry, scene names)
         self._scene_cache: dict[str, tuple[float, list[str]]] = {}
         # device id -> the fetch in flight, which concurrent callers await instead of starting their own
@@ -98,6 +100,12 @@ class GoveeApiClient:
     async def get_devices(self) -> list[HttpDeviceInfo]:
         data = await self._get("/router/api/v1/user/devices")
         parsed = GetDevicesResponse.model_validate(data)
+        entries = data.get("data")
+        self.listed_device_ids = frozenset(
+            str(entry.get("device"))
+            for entry in (entries if isinstance(entries, list) else [])
+            if isinstance(entry, dict)
+        )
         return parsed.data
 
     # ------------------------------------------------------------------
@@ -360,17 +368,24 @@ class GoveeApiClient:
                 exc_info=True,
             )
 
-        for cap in all_caps:
-            if cap.kind not in (
+        offered = [
+            (cap, opt)
+            for cap in all_caps
+            if cap.kind
+            in (
                 DeviceCapabilityKind.DYNAMIC_SCENE,
                 DeviceCapabilityKind.DYNAMIC_SETTING,
                 DeviceCapabilityKind.MODE,
-            ):
-                continue
-            if cap.parameters and cap.parameters.options:
-                for opt in cap.parameters.options:
-                    if opt.name.lower() == scene.lower():
-                        return await self.control_device(device, cap, opt.value)
+            )
+            and cap.parameters
+            and cap.parameters.options
+            for opt in cap.parameters.options
+        ]
+        matches = [(c, o) for c, o in offered if o.name.lower() == scene.lower()]
+        if matches:
+            # Two scenes may differ only in case: the exact name wins.
+            cap, opt = min(matches, key=lambda match: match[1].name != scene)
+            return await self.control_device(device, cap, opt.value)
 
         raise ValueError(f"Scene '{scene}' not available for this device")
 

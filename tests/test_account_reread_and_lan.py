@@ -124,7 +124,7 @@ async def test_lan_read_finishing_after_the_drop_is_discarded(
 async def test_drop_during_the_first_probe_does_not_block_a_later_bind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Honest light binds; an account re-read during its 1 s first-status wait drops it
+    """A light is being probed; an account re-read during the wait drops it
     (model listed differently); the account then lists it as the same light again:
     the light's honest replies never re-bind it."""
     lan = await _lan(monkeypatch)
@@ -132,7 +132,7 @@ async def test_drop_during_the_first_probe_does_not_block_a_later_bind(
     for _ in range(5):
         await asyncio.sleep(0)
     dev = lan.sm.get_device_by_id(LATE_ID)
-    assert dev is not None and dev.lan_device is not None  # bound, awaiting status
+    assert dev is not None and dev.lan_device is None  # not bound until it answers
     other = _info(LATE_ID, "Late", DeviceType.HEATER, SKU)
     monkeypatch.setattr(
         lan.sm.api_client, "get_devices", AsyncMock(return_value=[other])

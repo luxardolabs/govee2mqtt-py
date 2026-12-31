@@ -140,11 +140,20 @@ class TestLightDiscoveryConfig:
 
 
 class TestLightStatePayload:
+    def test_no_state_until_the_light_is_read(self) -> None:
+        assert build_light_state_payload(_make_light_device()) is None
+
     def test_off_state(self) -> None:
         device = _make_light_device()
-        # No state set, should be OFF
-        payload = build_light_state_payload(device)
-        assert payload == {"state": "OFF"}
+        off = DeviceCapabilityState(
+            kind=DeviceCapabilityKind.ON_OFF,
+            instance="powerSwitch",
+            state={"value": 0},
+        )
+        device.set_http_device_state(
+            HttpDeviceState(sku="H6601", device=device.id, capabilities=[off])
+        )
+        assert build_light_state_payload(device) == {"state": "OFF"}
 
     def test_on_rgb(self) -> None:
         device = _make_light_device()
@@ -179,6 +188,7 @@ class TestLightStatePayload:
         )
 
         payload = build_light_state_payload(device)
+        assert payload is not None
         assert payload["state"] == "ON"
         assert payload["color_mode"] == "rgb"
         assert payload["color"]["r"] == 255
@@ -219,6 +229,7 @@ class TestLightStatePayload:
         )
 
         payload = build_light_state_payload(device)
+        assert payload is not None
         assert payload["state"] == "ON"
         assert payload["color_mode"] == "color_temp"
         assert payload["color_temp"] == 250  # 1000000/4000

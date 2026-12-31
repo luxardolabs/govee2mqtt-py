@@ -66,6 +66,15 @@ class DeviceCapabilityKind(StrEnum):
         return member
 
 
+# Capability kinds that are on/off switches.
+TOGGLE_KINDS = frozenset({DeviceCapabilityKind.TOGGLE, DeviceCapabilityKind.ON_OFF})
+
+# Capabilities the light entity shows and sets: they get no switch of their own.
+LIGHT_HANDLED_INSTANCES = frozenset(
+    {"powerSwitch", "brightness", "colorRgb", "colorTemperatureK"}
+)
+
+
 # ---------------------------------------------------------------------------
 # Parameter sub-models
 # ---------------------------------------------------------------------------

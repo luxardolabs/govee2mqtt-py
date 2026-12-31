@@ -124,6 +124,18 @@ def test_app_js_never_parses_device_data_as_html() -> None:
     assert "setAttribute('on" not in source
 
 
+def test_a_narrow_screen_can_reach_every_column() -> None:
+    boxes = [
+        str(attrs.get("class")).split()
+        for tag, attrs in _index().tags
+        if tag == "div" and "table-box" in str(attrs.get("class"))
+    ]
+    assert len(boxes) == 1 and "overflow-hidden" not in boxes[0]
+    assert re.search(
+        r"\.table-box \{ overflow-x: auto; \}", (ASSETS / "app.css").read_text()
+    )
+
+
 # ---------------------------------------------------------------- headers
 
 

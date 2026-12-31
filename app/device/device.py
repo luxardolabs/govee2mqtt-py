@@ -6,21 +6,22 @@ import logging
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
 
 from app.core.color import DeviceColor
 from app.device.quirks import resolve_quirk
 from app.device.state import DeviceState
+from app.iot_api.models import IotDeviceStatus, IotStatePacket, merge_iot_state
 from app.lan_api.models import LanDevice, LanDeviceStatus
 from app.platform_api.models import (
+    LIGHT_HANDLED_INSTANCES,
+    TOGGLE_KINDS,
     DeviceCapability,
+    DeviceCapabilityKind,
+    DeviceCapabilityState,
     DeviceType,
     HttpDeviceInfo,
     HttpDeviceState,
 )
-
-if TYPE_CHECKING:
-    from app.iot_api.models import IotDeviceStatus
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +89,9 @@ class Device:
         # Polls in a row its LAN address has not answered
         self.silent_lan_polls = 0
 
+        # Account re-reads in a row that did not list it
+        self.missed_account_reads = 0
+
     def __str__(self) -> str:
         return f"{self.name()} ({self.id} {self.sku})"
 
@@ -152,6 +156,13 @@ class Device:
             return self.http_device_info.capability_by_instance(instance)
         return None
 
+    def has_extra_switches(self) -> bool:
+        """Whether it has a switch besides the light's own: only the cloud reports those."""
+        return self.http_device_info is not None and any(
+            cap.kind in TOGGLE_KINDS and cap.instance not in LIGHT_HANDLED_INSTANCES
+            for cap in self.http_device_info.capabilities
+        )
+
     # ------------------------------------------------------------------
     # State updates
     # ------------------------------------------------------------------
@@ -188,8 +199,26 @@ class Device:
         cap = self.http_device_state.capability_by_instance(instance)
         return cap.state.get("value") if cap and isinstance(cap.state, dict) else None
 
-    def set_http_device_state(self, state: HttpDeviceState) -> None:
+    def remember_switch(self, instance: str, on: bool) -> None:
+        """Show an extra switch as commanded until the next cloud read."""
+        if self.http_device_state is None:
+            self.http_device_state = HttpDeviceState(sku=self.sku, device=self.id)
+        cap = self.http_device_state.capability_by_instance(instance)
+        if cap is None:
+            cap = DeviceCapabilityState(
+                kind=DeviceCapabilityKind.TOGGLE, instance=instance, state={}
+            )
+            self.http_device_state.capabilities.append(cap)
+        cap.state = {"value": int(on)}
+
+    def set_http_device_state(
+        self, state: HttpDeviceState, *, switches_only: bool = False
+    ) -> None:
+        """Store a cloud read. With *switches_only* the light's own values keep coming from
+        the LAN or IoT, which know them sooner than the cloud does."""
         self.http_device_state = state
+        if switches_only:
+            return
         self.last_http_device_state_update = datetime.now(UTC)
         self._forget_humidifier_values_the_cloud_reports()
         self._clear_scene_if_color_changed()
@@ -224,6 +253,19 @@ class Device:
         self.iot_device_status = status
         self.last_iot_device_status_update = datetime.now(UTC)
         self._clear_scene_if_color_changed()
+
+    def apply_iot_packet(self, packet: IotStatePacket) -> None:
+        """Apply an IoT push to the latest known state: a push may carry only what changed."""
+        state = self.device_state()
+        base = self.iot_device_status
+        if state is not None:
+            base = IotDeviceStatus(
+                on=state.on if state.light_on is None else state.light_on,
+                brightness=state.brightness,
+                color=state.color,
+                color_temperature_kelvin=state.kelvin,
+            )
+        self.set_iot_device_status(merge_iot_state(base, packet))
 
     @property
     def has_lan(self) -> bool:
