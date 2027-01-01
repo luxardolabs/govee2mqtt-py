@@ -114,10 +114,24 @@ docker run --rm --network host -v "$PWD/lan_scan.py:/lan_scan.py:ro" python:3.14
 
 ## Development
 
-Every check runs in Docker; `make check` is the one gate (lint, mypy, tests, architecture, dependency CVEs, secret scan). The fleet guard images live in a private registry: copy `Makefile.local.example` to `Makefile.local` and set `REGISTRY`.
+Every check runs in Docker. The test suite needs nothing but Docker: it runs in the image's test stage, against a throwaway MQTT broker.
 
 ```bash
-make check    # the full gate
+docker build --target test -t govee2mqtt-py-test .
+docker network create govee2mqtt-test
+docker run -d --rm --name govee2mqtt-test-broker --network govee2mqtt-test \
+  eclipse-mosquitto:2.0.22 mosquitto -c /mosquitto-no-auth.conf
+docker run --rm --network govee2mqtt-test \
+  -e TEST_MQTT_HOST=govee2mqtt-test-broker -e TEST_MQTT_PORT=1883 \
+  -v "$PWD/test-suite.pytest.ini:/tests.ini:ro" govee2mqtt-py-test \
+  python -m pytest -c /tests.ini --rootdir=. -p no:cacheprovider -n auto
+docker stop govee2mqtt-test-broker && docker network rm govee2mqtt-test
+```
+
+The `make` targets are for the maintainers: they use check images from a private registry, which outside contributors cannot pull. With access to it, copy `Makefile.local.example` to `Makefile.local` and set `REGISTRY`.
+
+```bash
+make check    # the full gate: lint, mypy, tests, architecture, dependency CVEs, secret scan
 make test     # the suite, in the image's test stage, with the coverage ratchet
 make format   # the canonical formatter (never a bare `ruff format`)
 ```
