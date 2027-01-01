@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -14,7 +13,7 @@ from app.device.device import HEARD_RECENTLY, Device
 from app.hass.discovery import AVAILABILITY_TOPIC
 from app.iot_api.models import IotDeviceStatus
 from app.platform_api.models import HttpDeviceState
-from app.service.state_manager import SILENT_LIGHT_READ_INTERVAL
+from app.service.state_manager import SILENT_LOOKUP_INTERVAL, SILENT_LOOKUP_SOON
 from app.web.server import device_to_json
 from tests.test_account_changes_and_switches import (
     CONFIG,
@@ -57,16 +56,12 @@ def _iot_answer(device: Device) -> None:
     )
 
 
-def _age(device: Device, by: timedelta) -> None:
-    """Move every report the bridge holds *by* into the past."""
-    for name in (
-        "last_lan_device_status_update",
-        "last_iot_device_status_update",
-        "last_http_device_state_update",
-    ):
+def _age(device: Device, seconds: float) -> None:
+    """Let *seconds* pass for everything the bridge remembers about the device."""
+    for name in ("heard_at", "cloud_read_at", "looked_up_at"):
         at = getattr(device, name)
         if at is not None:
-            setattr(device, name, at - by)
+            setattr(device, name, at - seconds)
 
 
 async def _rig(*, online: object, iot: bool = False) -> tuple[Rig, Device]:
@@ -133,6 +128,7 @@ async def test_an_unreachable_device_can_still_be_asked_for_its_state() -> None:
 async def test_registration_says_which_devices_can_be_reached_and_it_is_kept() -> None:
     """Without the retained message every entity would be unavailable after a restart."""
     rig, _ = await _rig(online=True)
+    await rig.sm.poll_all_devices()
     await rig.router.register_with_hass()
     assert (DEVICE_TOPIC, "online", True) in rig.mqtt.published
 
@@ -170,17 +166,20 @@ async def test_a_lan_light_that_stops_answering_is_looked_up_in_the_cloud() -> N
     assert await _poll(rig) == "offline"
 
 
-async def test_a_silent_light_costs_one_cloud_read_per_interval() -> None:
+async def test_a_silent_light_is_looked_up_twice_soon_and_then_now_and_then() -> None:
     rig, lamp = await _rig(online=False, iot=True)
     _iot_answer(lamp)
     _age(lamp, HEARD_RECENTLY)
-    for _ in range(5):
-        await _poll(rig)
-    assert rig.api.get_device_state.await_count == 1
-    asked = rig.sm._silent_light_asked_at
-    asked[LAMP] -= SILENT_LIGHT_READ_INTERVAL
+    reads = rig.api.get_device_state
     await _poll(rig)
-    assert rig.api.get_device_state.await_count == 2
+    for count, gap in ((2, SILENT_LOOKUP_SOON), (3, SILENT_LOOKUP_INTERVAL)):
+        _age(lamp, gap - 5)
+        await _poll(rig)
+        assert reads.await_count == count - 1
+        _age(lamp, 5)
+        await _poll(rig)
+        await _poll(rig)
+        assert reads.await_count == count
 
 
 async def test_a_failed_lookup_is_not_repeated_at_every_poll() -> None:
@@ -195,10 +194,10 @@ async def test_a_failed_lookup_is_not_repeated_at_every_poll() -> None:
 
 async def test_a_light_that_never_answered_is_not_read_again_at_once() -> None:
     rig, lamp = await _rig(online=False, iot=True)
-    await _poll(rig)  # not known yet, so the cloud is read
+    await _poll(rig)  # not read yet, so the cloud is
     await _poll(rig)
     assert rig.api.get_device_state.await_count == 1
-    _age(lamp, SILENT_LIGHT_READ_INTERVAL)
+    _age(lamp, SILENT_LOOKUP_SOON)
     await _poll(rig)
     assert rig.api.get_device_state.await_count == 2
 
@@ -209,21 +208,6 @@ async def test_a_light_that_answers_again_is_available_without_the_cloud() -> No
     _iot_answer(lamp)
     assert await _poll(rig) == "online"
     assert rig.api.get_device_state.await_count == 1
-    # silent once more: looked up at once, not after what is left of the interval
-    _age(lamp, HEARD_RECENTLY)
-    assert await _poll(rig) == "offline"
-    assert rig.api.get_device_state.await_count == 2
-
-
-async def test_a_light_silent_a_second_time_is_looked_up_at_once() -> None:
-    rig, lamp = await _rig(online=False, iot=True)
-    _iot_answer(lamp)
-    for lookups in (1, 2):
-        _age(lamp, HEARD_RECENTLY)
-        assert await _poll(rig) == "offline"
-        assert rig.api.get_device_state.await_count == lookups
-        _iot_answer(lamp)
-        assert await _poll(rig) == "online"
 
 
 async def test_the_cloud_does_not_overrule_a_light_that_just_answered() -> None:
@@ -241,9 +225,16 @@ async def test_the_web_api_says_what_home_assistant_is_told() -> None:
     rig, lamp = await _rig(online=False, iot=True)
     await _poll(rig)
     assert device_to_json(lamp)["state"]["online"] is False
+    assert device_to_json(lamp)["online"] is False
     _iot_answer(lamp)
     lamp.set_http_device_state(_cloud(online=False))
     assert device_to_json(lamp)["state"]["online"] is True
+    assert device_to_json(lamp)["online"] is True
+
+
+async def test_the_web_api_does_not_guess_about_a_device_not_read_yet() -> None:
+    _, lamp = await _rig(online=False)
+    assert device_to_json(lamp)["online"] is None
 
 
 def _config(rig: Rig, topic: str) -> dict[str, Any]:

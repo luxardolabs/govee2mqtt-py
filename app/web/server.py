@@ -52,6 +52,7 @@ def device_to_json(device: Device) -> dict[str, Any]:
         "name": device.name(),
         "ip": ip,
         "has_lan": device.has_lan,
+        "online": device.is_online() if device.reachability_is_known() else None,
         "state": None,
     }
 

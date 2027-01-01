@@ -125,13 +125,20 @@ class HassRouter:
             if d.http_device_info
         )
 
-    def forget_removed_devices(self) -> None:
-        """Forget the registration of devices no longer in use, so a returning one registers."""
-        self._registered_names = {
-            device_id: name
-            for device_id, name in self._registered_names.items()
-            if self.state_manager.get_device_by_id(device_id) is not None
-        }
+    async def forget_removed_devices(self) -> None:
+        """Forget devices no longer in use, so a returning one registers, and say that they
+        cannot be reached: their entities stay in Home Assistant until the user deletes them."""
+        for device_id in list(self._registered_names):
+            if self.state_manager.get_device_by_id(device_id) is not None:
+                continue
+            del self._registered_names[device_id]
+            topic_id = Device("", device_id).topic_safe_id()
+            try:
+                await self.mqtt.publish(
+                    device_availability_topic(topic_id), "offline", retain=True
+                )
+            except Exception:
+                logger.exception("Could not publish that %s is gone", device_id)
 
     async def register_with_hass(self) -> None:
         """Publish discovery configs, mark online, and publish initial state."""
@@ -173,7 +180,17 @@ class HassRouter:
 
         # Publish initial state for all entities
         for device in api_devices:
-            await self._publish_availability(device)
+            # One not read yet keeps what was last said of it until the first poll: after a
+            # restart, an offline device is not called online meanwhile.
+            if not (
+                device.reachability_is_known()
+                or device.sku in self.state_manager.COMMAND_ONLY_SKUS
+            ):
+                continue
+            try:
+                await self._publish_availability(device)
+            except Exception:
+                logger.exception("Could not publish the availability of %s", device)
 
         for device in light_devices:
             try:
@@ -923,6 +940,7 @@ class HassRouter:
             return
 
         logger.info("Request platform data for %s", device)
+        device.lookup_requested = True
         await self._post_command_state_update(device)
 
     async def handle_set_scene(self, topic_id: str, scene: str) -> None:

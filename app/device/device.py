@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -38,9 +39,9 @@ class ActiveSceneInfo:
 # How long the cloud may go on reporting the values from before a command.
 CLOUD_SETTLE_TIME = timedelta(seconds=10)
 
-# A device that answered over the LAN or IoT this recently is online, whatever the cloud says.
-# Lights are asked every 30 seconds, so this is four answers missed.
-HEARD_RECENTLY = timedelta(seconds=120)
+# A device that answered over the LAN or IoT this recently (in seconds) is online, whatever the
+# cloud says. Lights are asked every 30 seconds, so this is four answers missed.
+HEARD_RECENTLY = 120.0
 
 
 def _is_number(value: object) -> bool:
@@ -92,6 +93,15 @@ class Device:
 
         # Polls in a row its LAN address has not answered
         self.silent_lan_polls = 0
+
+        # Whether it can be reached, apart from its state; times are of the monotonic clock
+        self.heard_at: float | None = None  # it last reported over the LAN or IoT
+        self.cloud_read_at: float | None = None  # the cloud last answered about it
+        self.cloud_says_offline = False  # in that answer
+        # The cloud lookups of a light that stopped answering (StateManager)
+        self.looked_up_at: float | None = None
+        self.lookups_while_silent = 0
+        self.lookup_requested = False
 
         # Account re-reads in a row that did not list it
         self.missed_account_reads = 0
@@ -231,6 +241,8 @@ class Device:
         """Store a cloud read. With *switches_only* the light's own values keep coming from
         the LAN or IoT, which know them sooner than the cloud does."""
         self.http_device_state = state
+        self.cloud_read_at = time.monotonic()
+        self.cloud_says_offline = state.says_offline()
         if switches_only:
             return
         self.last_http_device_state_update = datetime.now(UTC)
@@ -252,6 +264,7 @@ class Device:
         old = self.lan_device_status
         self.lan_device_status = status
         self.last_lan_device_status_update = datetime.now(UTC)
+        self._note_heard()
         self._clear_scene_if_color_changed()
         if old is None:
             return True
@@ -266,28 +279,35 @@ class Device:
         """Update IoT device status."""
         self.iot_device_status = status
         self.last_iot_device_status_update = datetime.now(UTC)
+        self._note_heard()
         self._clear_scene_if_color_changed()
 
-    def last_heard(self) -> datetime | None:
-        """When the device itself last reported, over the LAN or IoT."""
-        reports = [
-            at
-            for at in (
-                self.last_lan_device_status_update,
-                self.last_iot_device_status_update,
-            )
-            if at is not None
-        ]
-        return max(reports, default=None)
+    def _note_heard(self) -> None:
+        self.heard_at = time.monotonic()
+        self.lookups_while_silent = 0
 
     def heard_recently(self) -> bool:
-        heard = self.last_heard()
-        return heard is not None and datetime.now(UTC) - heard < HEARD_RECENTLY
+        return (
+            self.heard_at is not None
+            and time.monotonic() - self.heard_at < HEARD_RECENTLY
+        )
+
+    def has_own_report(self) -> bool:
+        """Whether it holds a state the device itself gave, over the LAN or IoT."""
+        return self.lan_device_status is not None or self.iot_device_status is not None
 
     def is_online(self) -> bool:
-        """False only when the cloud reports it offline and the device has not reported since."""
-        state = self.device_state()
-        return state is None or state.online is not False or self.heard_recently()
+        """False only when the cloud calls it offline and the device has not reported since."""
+        if not self.cloud_says_offline or self.heard_recently():
+            return True
+        return (
+            self.heard_at is not None
+            and self.cloud_read_at is not None
+            and self.heard_at > self.cloud_read_at
+        )
+
+    def reachability_is_known(self) -> bool:
+        return self.heard_at is not None or self.cloud_read_at is not None
 
     def is_known(self) -> bool:
         """Whether its state has been read: a cloud answer may leave a light's power empty."""

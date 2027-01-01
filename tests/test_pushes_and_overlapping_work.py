@@ -282,7 +282,7 @@ async def test_drop_while_a_cloud_read_and_a_command_hold_it() -> None:
     rig.api.get_devices.return_value = []
     for _ in range(3):
         await rig.sm.enumerate_devices()
-    rig.router.forget_removed_devices()
+    await rig.router.forget_removed_devices()
     go.set()
     await asyncio.gather(read, cmd)
     await rig.settle()

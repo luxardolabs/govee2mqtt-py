@@ -291,7 +291,7 @@ function renderDeviceRow(device) {
   icon.appendChild(bulbIcon(isOn));
   const labels = el('div');
   labels.appendChild(el('div', 'font-medium text-white text-[13px]', text(device.name)));
-  const offline = Boolean(s && s.online === false);
+  const offline = device.online === false;
   const model = text(device.sku) + (offline ? ' \u00b7 offline' : '');
   labels.appendChild(el('div', 'text-[11px] text-gray-500 font-mono', model));
   nameWrap.append(icon, labels);

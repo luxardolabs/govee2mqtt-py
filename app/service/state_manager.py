@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime, timedelta
+import time
 from typing import TYPE_CHECKING
 
 from app.device.device import CLOUD_SETTLE_TIME, Device
@@ -40,9 +40,11 @@ SWITCH_READ_INTERVAL = 1800.0
 # ... and this soon after a failed read
 SWITCH_READ_RETRY = 300.0
 
-# A light that no longer answers over the LAN or IoT has the cloud asked about it this often:
-# only the cloud says that it is offline, and each answer costs the account's daily quota.
-SILENT_LIGHT_READ_INTERVAL = timedelta(minutes=30)
+# A light that no longer answers over the LAN or IoT is looked up in the cloud, which alone says
+# that it is offline. The second lookup comes soon after the first, as the cloud notices late;
+# after that they are spaced out, for each costs the account's daily quota. In seconds.
+SILENT_LOOKUP_SOON = 300.0
+SILENT_LOOKUP_INTERVAL = 900.0
 
 # The color-temperature range for a device with no quirk and no Platform API
 # capability to say otherwise (the quirks table's default).
@@ -81,8 +83,6 @@ class StateManager:
         self._switch_read_due: dict[
             str, float
         ] = {}  # loop time of the next switch read
-        # when the cloud was last asked about each light that no longer answers
-        self._silent_light_asked_at: dict[str, datetime] = {}
         self._switches_unreported: set[str] = set()  # the cloud has no value for theirs
         self._removed_ids: set[str] = set()  # left the account while the bridge runs
         self._closed = False
@@ -286,16 +286,15 @@ class StateManager:
                 assert self._iot_client is not None
                 assert device.undoc_device_topic is not None
                 await self._iot_client.request_status(device.undoc_device_topic)
-                if (
-                    device.device_type() == DeviceType.LIGHT
-                    and device.is_known()
-                    and not self._silent_light_is_due(device)
+                if device.device_type() == DeviceType.LIGHT and (
+                    device.is_known() or not device.is_online()
                 ):
+                    if self._silent_light_is_due(device):
+                        return await self._look_up_silent_light(device)
                     device.set_last_polled()
                     return True  # IoT will push state asynchronously
                 # An IoT push holds only a light's state, and a light may never send a
-                # complete one: read an appliance, a light not read yet, or one that has
-                # stopped answering, from the cloud.
+                # complete one: read an appliance, or a light not read yet, from the cloud.
             except Exception:
                 logger.warning(
                     "IoT poll failed for %s; falling back to the next transport",
@@ -309,19 +308,27 @@ class StateManager:
         return await self._read_platform_state(device)
 
     def _silent_light_is_due(self, device: Device) -> bool:
-        """Whether to ask the cloud about a light that has stopped answering."""
+        """Whether to look up in the cloud a light that has stopped answering."""
+        requested, device.lookup_requested = device.lookup_requested, False
         if device.heard_recently():
-            self._silent_light_asked_at.pop(device.id, None)
             return False
-        now = datetime.now(UTC)
-        asked = self._silent_light_asked_at.get(device.id)
-        if asked is None and device.last_heard() is None:
-            # It never answered: the read that made it known counts as the first.
-            asked = device.last_http_device_state_update
-        if asked is not None and now - asked < SILENT_LIGHT_READ_INTERVAL:
-            return False
-        self._silent_light_asked_at[device.id] = now
-        return True
+        last = device.looked_up_at
+        if last is None and device.heard_at is None:
+            last = device.cloud_read_at  # it never answered: its first read counts
+        soon = device.lookups_while_silent < 2
+        interval = SILENT_LOOKUP_SOON if soon else SILENT_LOOKUP_INTERVAL
+        return requested or last is None or time.monotonic() - last >= interval
+
+    async def _look_up_silent_light(self, device: Device) -> bool:
+        """Ask the cloud whether it is offline.
+
+        The cloud's other values are older than the light's own, so the first answer leaves
+        those alone. A light still silent at the next lookup shows what the cloud has.
+        """
+        device.looked_up_at = time.monotonic()
+        device.lookups_while_silent += 1
+        keep = device.has_own_report() and device.lookups_while_silent == 1
+        return await self._read_platform_state(device, switches_only=keep)
 
     def _switch_read_is_due(self, device: Device) -> bool:
         return (
@@ -407,6 +414,10 @@ class StateManager:
                 ):
                     self._switch_read_due[device.id] = loop.time() + SWITCH_READ_RETRY
                 return False
+            # What the cloud holds for an offline light is older than what the light itself said.
+            switches_only = switches_only or (
+                state.says_offline() and device.has_own_report()
+            )
             device.set_http_device_state(state, switches_only=switches_only)
             if device.cloud_leaves_switches_empty():
                 self._switches_unreported.add(device.id)

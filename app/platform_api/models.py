@@ -267,6 +267,15 @@ class HttpDeviceState(BaseModel):
                 return c
         return None
 
+    def says_offline(self) -> bool:
+        """Whether the cloud calls the device offline; an absent or odd value does not."""
+        cap = self.capability_by_instance("online")
+        return (
+            cap is not None
+            and isinstance(cap.state, dict)
+            and cap.state.get("value") is False
+        )
+
 
 # ---------------------------------------------------------------------------
 # API response wrappers

@@ -72,7 +72,7 @@ async def periodic_device_discovery(
         await asyncio.sleep(DISCOVERY_INTERVAL)
         try:
             await state_manager.enumerate_devices()
-            router.forget_removed_devices()
+            await router.forget_removed_devices()
             if router.has_unregistered_devices():
                 if state_manager.iot_client is not None:
                     await state_manager.enumerate_undoc_devices()
