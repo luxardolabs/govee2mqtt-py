@@ -65,6 +65,8 @@ class Device:
 
         # Platform API state
         self.http_device_state: HttpDeviceState | None = None
+        # The cloud answer a light's own values come from: not every answer may change those
+        self.http_light_state: HttpDeviceState | None = None
         self.last_http_device_state_update: datetime | None = None
 
         # LAN API info
@@ -245,6 +247,7 @@ class Device:
         self.cloud_says_offline = state.says_offline()
         if switches_only:
             return
+        self.http_light_state = state
         self.last_http_device_state_update = datetime.now(UTC)
         self._forget_humidifier_values_the_cloud_reports()
         self._clear_scene_if_color_changed()
@@ -296,6 +299,23 @@ class Device:
         """Whether it holds a state the device itself gave, over the LAN or IoT."""
         return self.lan_device_status is not None or self.iot_device_status is not None
 
+    def outranks(self, state: HttpDeviceState, asked_at: float) -> bool:
+        """Whether what the light said itself stands against a cloud answer asked for then.
+
+        It does when the cloud cannot reach it or has no power value for it, which makes the
+        answer older or empty, and when the light reported while the cloud was being asked.
+        """
+        if self.device_type() != DeviceType.LIGHT or not self.has_own_report():
+            return False
+        power = state.capability_by_instance("powerSwitch")
+        known = power is not None and isinstance(power.state, dict)
+        value = power.state.get("value") if power is not None and known else None
+        return (
+            state.says_offline()
+            or not _is_number(value)
+            or (self.heard_at is not None and self.heard_at >= asked_at)
+        )
+
     def is_online(self) -> bool:
         """False only when the cloud calls it offline and the device has not reported since."""
         if not self.cloud_says_offline or self.heard_recently():
@@ -320,8 +340,9 @@ class Device:
         """Apply an IoT push to the latest known state: a push may carry only what changed.
 
         Returns False, changing nothing, for one that says nothing about the light, or too
-        little about a light not read yet.
+        little about a light not read yet. Any push shows that the device can be reached.
         """
+        self._note_heard()
         state = self.device_state() if self.is_known() else None
         if not packet.has_light_value() or (state is None and not packet.is_complete()):
             return False
@@ -383,7 +404,7 @@ class Device:
 
     def compute_http_device_state(self) -> DeviceState | None:
         """Build a DeviceState from the Platform API state response."""
-        if not self.http_device_state or not self.last_http_device_state_update:
+        if not self.http_light_state or not self.last_http_device_state_update:
             return None
 
         on = False
@@ -393,7 +414,7 @@ class Device:
         color = DeviceColor()
         kelvin = 0
 
-        for cap in self.http_device_state.capabilities:
+        for cap in self.http_light_state.capabilities:
             state_val = cap.state
             if isinstance(state_val, dict):
                 val = state_val.get("value")

@@ -68,11 +68,14 @@ from app.platform_api.models import (
     DeviceCapabilityKind,
     DeviceType,
 )
-from app.service.state_manager import StateManager
+from app.service.state_manager import MAX_MISSED_ACCOUNT_READS, StateManager
 
 logger = logging.getLogger(__name__)
 
 HASS_REGISTER_DELAY = 15  # seconds
+
+# How many devices of an earlier run are remembered from what the broker holds.
+MAX_RETAINED_DEVICES = 1000
 
 # A capability instance becomes one MQTT topic level.
 _TOPIC_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]+")
@@ -112,6 +115,8 @@ class HassRouter:
         # request arrives while it runs (see _post_command_state_update)
         self._refresh_tasks: dict[str, asyncio.Task[None]] = {}
         self._refresh_again: set[str] = set()
+        # topic ids an earlier run left online at the broker -> account re-reads without them
+        self._retained_online: dict[str, int] = {}
 
     # ------------------------------------------------------------------
     # Registration
@@ -139,6 +144,30 @@ class HassRouter:
                 )
             except Exception:
                 logger.exception("Could not publish that %s is gone", device_id)
+        await self._forget_devices_of_an_earlier_run()
+
+    def note_retained_availability(self, topic_id: str, payload: str) -> None:
+        """Take note of a device the broker still holds as online when the bridge starts."""
+        if payload == "online" and len(self._retained_online) < MAX_RETAINED_DEVICES:
+            self._retained_online.setdefault(topic_id, 0)
+
+    async def _forget_devices_of_an_earlier_run(self) -> None:
+        """Say that a device is gone if it left the account around a restart of the bridge."""
+        listed = {d.topic_safe_id() for d in self.state_manager.all_devices()} | {
+            Device("", device_id).topic_safe_id()
+            for device_id in self.state_manager.api_client.listed_device_ids
+        }
+        for topic_id in list(self._retained_online):
+            if topic_id in listed:
+                del self._retained_online[topic_id]
+                continue
+            self._retained_online[topic_id] += 1
+            if self._retained_online[topic_id] < MAX_MISSED_ACCOUNT_READS:
+                continue
+            del self._retained_online[topic_id]
+            await self.mqtt.publish(
+                device_availability_topic(topic_id), "offline", retain=True
+            )
 
     async def register_with_hass(self) -> None:
         """Publish discovery configs, mark online, and publish initial state."""
@@ -572,6 +601,8 @@ class HassRouter:
         """
         if device.http_device_info is None:
             return  # only devices the account lists have entities
+        if self.state_manager.get_device_by_id(device.id) is not device:
+            return  # dropped while its state was being read
         await self.mqtt.publish(
             device_availability_topic(device.topic_safe_id()),
             "online" if device.is_online() else "offline",

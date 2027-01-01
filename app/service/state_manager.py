@@ -249,6 +249,7 @@ class StateManager:
 
     async def poll_device(self, device: Device) -> bool:
         """Fetch current state — prefer LAN, then IoT, then Platform API."""
+        requested, device.lookup_requested = device.lookup_requested, False
         # Try LAN first (saves Platform API quota)
         if self._can_use_lan(device):
             try:
@@ -289,8 +290,10 @@ class StateManager:
                 if device.device_type() == DeviceType.LIGHT and (
                     device.is_known() or not device.is_online()
                 ):
-                    if self._silent_light_is_due(device):
-                        return await self._look_up_silent_light(device)
+                    if not device.heard_recently() and (
+                        requested or self._silent_light_is_due(device)
+                    ):
+                        return await self._look_up_silent_light(device, requested)
                     device.set_last_polled()
                     return True  # IoT will push state asynchronously
                 # An IoT push holds only a light's state, and a light may never send a
@@ -308,27 +311,29 @@ class StateManager:
         return await self._read_platform_state(device)
 
     def _silent_light_is_due(self, device: Device) -> bool:
-        """Whether to look up in the cloud a light that has stopped answering."""
-        requested, device.lookup_requested = device.lookup_requested, False
-        if device.heard_recently():
-            return False
+        """Whether a light that has stopped answering is to be looked up in the cloud again."""
         last = device.looked_up_at
         if last is None and device.heard_at is None:
             last = device.cloud_read_at  # it never answered: its first read counts
         soon = device.lookups_while_silent < 2
         interval = SILENT_LOOKUP_SOON if soon else SILENT_LOOKUP_INTERVAL
-        return requested or last is None or time.monotonic() - last >= interval
+        return last is None or time.monotonic() - last >= interval
 
-    async def _look_up_silent_light(self, device: Device) -> bool:
+    async def _look_up_silent_light(self, device: Device, requested: bool) -> bool:
         """Ask the cloud whether it is offline.
 
         The cloud's other values are older than the light's own, so the first answer leaves
-        those alone. A light still silent at the next lookup shows what the cloud has.
+        those alone. A light still silent at the next lookup shows what the cloud has. A lookup
+        the user asked for, or one that failed, does not count as one of the early ones.
         """
+        first = device.lookups_while_silent == 0 and not requested
         device.looked_up_at = time.monotonic()
-        device.lookups_while_silent += 1
-        keep = device.has_own_report() and device.lookups_while_silent == 1
-        return await self._read_platform_state(device, switches_only=keep)
+        read = await self._read_platform_state(
+            device, switches_only=first and device.has_own_report()
+        )
+        if read and not requested and not device.heard_recently():
+            device.lookups_while_silent += 1
+        return read
 
     def _switch_read_is_due(self, device: Device) -> bool:
         return (
@@ -404,6 +409,7 @@ class StateManager:
             info = device.http_device_info
             if info is None:
                 return False
+            asked_at = time.monotonic()
             try:
                 state = await self._api_client.get_device_state(info)
             except Exception as exc:
@@ -414,10 +420,7 @@ class StateManager:
                 ):
                     self._switch_read_due[device.id] = loop.time() + SWITCH_READ_RETRY
                 return False
-            # What the cloud holds for an offline light is older than what the light itself said.
-            switches_only = switches_only or (
-                state.says_offline() and device.has_own_report()
-            )
+            switches_only = switches_only or device.outranks(state, asked_at)
             device.set_http_device_state(state, switches_only=switches_only)
             if device.cloud_leaves_switches_empty():
                 self._switches_unreported.add(device.id)
@@ -440,7 +443,11 @@ class StateManager:
 
         async def poll_one(device: Device) -> None:
             async with gate:
-                await self.poll_device(device)
+                try:
+                    await self.poll_device(device)
+                except Exception:
+                    # one odd answer does not keep the others from being published
+                    logger.exception("Could not poll %s", device)
 
         await asyncio.gather(
             *(

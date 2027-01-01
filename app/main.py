@@ -15,6 +15,7 @@ from app.config import Config
 from app.core.log_limit import LogLimit
 from app.core.logging_config import configure_logging
 from app.hass.command_queue import CommandQueue
+from app.hass.discovery import AVAILABILITY_TOPIC
 from app.hass.mqtt_client import MqttClient
 from app.hass.router import HASS_REGISTER_DELAY, HassRouter
 from app.health.heartbeat import HEARTBEAT_FILE, clear_heartbeat, heartbeat
@@ -97,9 +98,15 @@ async def mqtt_message_loop(mqtt: MqttClient, router: HassRouter) -> None:
     commands = CommandQueue(router.dispatch_message)
     try:
         async for message in mqtt.client.messages:
-            commands.put(
-                str(message.topic), message.payload.decode("utf-8", errors="replace")
-            )
+            topic = str(message.topic)
+            if topic.startswith(f"{AVAILABILITY_TOPIC}/"):
+                if message.retain:  # the rest are this run's own
+                    router.note_retained_availability(
+                        topic.rpartition("/")[2],
+                        message.payload.decode("utf-8", errors="replace"),
+                    )
+                continue
+            commands.put(topic, message.payload.decode("utf-8", errors="replace"))
         await commands.join()
     finally:
         await commands.cancel()
@@ -397,6 +404,7 @@ async def run() -> None:
             "gv2mqtt/+/request-platform-data",
             "gv2mqtt/+/set-mode-scene",
             "gv2mqtt/+/set-work-mode",  # work mode select
+            f"{AVAILABILITY_TOPIC}/+",  # what an earlier run left at the broker
             f"{config.hass_disco_prefix}/status",
         ):
             await mqtt.subscribe(topic)
