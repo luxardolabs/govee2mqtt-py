@@ -124,7 +124,7 @@ Burn-down tracker: this repo's LuxPM project. Never put tracker keys in commit m
 - Kelvin/mired roundtrip has ~35K error at 6500K (integer division)
 - Assets path: checks `Path("assets")` relative to CWD first (Docker), falls back to source-relative (dev)
 - Only the cloud reports a light's extra switches: `StateManager.read_due_switches` reads them, with `switches_only` so the cloud's older power and color never replace what LAN or IoT said. An online light whose answer has no value for any of them (H6072: `""`) is not asked again
-- A `GeneralGroup` takes commands, but the cloud refuses its state queries: it is never read (`COMMAND_ONLY_SKUS`)
+- A `GeneralGroup` takes commands, but the cloud refuses its state queries: it is never read, and its state is published as `null`, without which Home Assistant keeps an old one (`COMMAND_ONLY_SKUS`)
 - Only the cloud says a light is offline: one that LAN and IoT have not heard for 2 minutes is looked up there (`StateManager._silent_light_is_due`), at most every 30 minutes
 - A device missing from 3 account re-reads is dropped (`_count_missing_devices`), and its LAN replies are refused until the account lists it again
 - An unread light or switch publishes nothing: its payload builder returns None

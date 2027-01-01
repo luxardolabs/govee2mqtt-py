@@ -223,6 +223,20 @@ async def test_a_switch_the_cloud_has_no_value_for_keeps_the_commanded_position(
     assert rig.api.get_device_state.await_count == 1
 
 
+async def test_home_assistant_is_told_that_an_app_groups_state_is_unknown() -> None:
+    """Told nothing, it goes on showing the last state it was ever given."""
+    rig = Rig()
+    group = _lamp().model_copy(update={"sku": "GeneralGroup"})
+    rig.api.get_devices.return_value = [group]
+    await rig.sm.enumerate_devices()
+    await rig.router.register_with_hass()
+    assert json.loads(rig.last(LIGHT_STATE)) == {"state": None}
+    await rig.router.handle_light_command(TOPIC, '{"state": "ON"}')
+    await rig.settle()
+    assert json.loads(rig.last(LIGHT_STATE)) == {"state": None}
+    assert rig.api.set_power_state.await_count == 1
+
+
 @pytest.mark.parametrize(("sku", "reads"), [("H6072", 3), ("GeneralGroup", 0)])
 async def test_an_app_group_is_commanded_and_never_read(sku: str, reads: int) -> None:
     rig = Rig()

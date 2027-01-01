@@ -564,6 +564,10 @@ class HassRouter:
     async def _publish_light_state(self, device: Device) -> None:
         """Publish a light's state; Home Assistant shows "unknown" until it has been read."""
         payload = build_light_state_payload(device)
+        if payload is None and device.sku in self.state_manager.COMMAND_ONLY_SKUS:
+            # It is never read, and Home Assistant would go on showing the last state it was
+            # ever given: null is its word for "unknown".
+            payload = {"state": None}
         if payload is not None:
             await self.mqtt.publish_json(
                 f"gv2mqtt/light/{device.topic_safe_id()}/state", payload
