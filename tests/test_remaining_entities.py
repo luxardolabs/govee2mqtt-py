@@ -206,6 +206,14 @@ class TestHumidifierDiscoveryConfig:
         assert config["min_humidity"] == 30
         assert config["max_humidity"] == 80
 
+    @pytest.mark.parametrize("modes", [["Auto"], []], ids=["control", "no-modes"])
+    def test_mode_topics_come_only_with_modes(self, modes: list[str]) -> None:
+        """Home Assistant refuses the entity otherwise, and it does not appear at all."""
+        device = _make_device(device_type=DeviceType.HUMIDIFIER)
+        config = build_humidifier_discovery_config(device, modes, None, None)
+        sent = {"modes", "mode_command_topic", "mode_state_topic"} & set(config)
+        assert len(sent) == (3 if modes else 0)
+
     def test_dehumidifier_device_class(self) -> None:
         device = _make_device(device_type=DeviceType.DEHUMIDIFIER)
         config = build_humidifier_discovery_config(device, [], None, None)

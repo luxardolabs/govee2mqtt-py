@@ -30,8 +30,6 @@ def build_humidifier_discovery_config(
         "state_topic": f"gv2mqtt/humidifier/{topic_id}/state",
         "target_humidity_command_topic": f"gv2mqtt/humidifier/{topic_id}/set-target",
         "target_humidity_state_topic": f"gv2mqtt/humidifier/{topic_id}/notify-target",
-        "mode_command_topic": f"gv2mqtt/humidifier/{topic_id}/set-mode",
-        "mode_state_topic": f"gv2mqtt/humidifier/{topic_id}/notify-mode",
         **device_availability(topic_id),
         "payload_on": "ON",
         "payload_off": "OFF",
@@ -46,7 +44,10 @@ def build_humidifier_discovery_config(
     }
 
     if modes:
+        # Home Assistant refuses the whole entity when it gets a mode topic without modes.
         config["modes"] = modes
+        config["mode_command_topic"] = f"gv2mqtt/humidifier/{topic_id}/set-mode"
+        config["mode_state_topic"] = f"gv2mqtt/humidifier/{topic_id}/notify-mode"
 
     if min_humidity is not None:
         config["min_humidity"] = min_humidity

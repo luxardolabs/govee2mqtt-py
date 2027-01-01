@@ -557,8 +557,11 @@ class HassRouter:
             )
 
             modes = self._humidifier_modes.get(device.id, [])
-            mode = build_humidifier_mode_payload(device, modes)
-            await self.mqtt.publish(f"gv2mqtt/humidifier/{topic_id}/notify-mode", mode)
+            if modes:
+                mode = build_humidifier_mode_payload(device, modes)
+                await self.mqtt.publish(
+                    f"gv2mqtt/humidifier/{topic_id}/notify-mode", mode
+                )
 
     # ------------------------------------------------------------------
     # State notification
