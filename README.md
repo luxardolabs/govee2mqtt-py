@@ -35,7 +35,7 @@ Govee Devices ◄── LAN API (UDP multicast) ──────────�
 git clone https://github.com/luxardolabs/govee2mqtt-py.git
 cd govee2mqtt-py
 cp .env.example .env
-# Edit .env: your Govee API key and MQTT broker, plus REGISTRY / TAG (the released image to run)
+# Edit .env: your Govee API key and MQTT broker. REGISTRY and TAG already name the released image.
 docker compose up -d
 ```
 
@@ -43,7 +43,7 @@ The container runs with `network_mode: host` so LAN discovery can reach devices 
 
 ## Configuration
 
-All settings are configured via environment variables or a `.env` file. Docker secrets are supported via the `_FILE` suffix on any variable (e.g. `GOVEE_API_KEY_FILE=/run/secrets/govee_api_key`). When a `_FILE` variable is set, that file is the value: if it cannot be read, the bridge stops with an error naming the variable instead of falling back to the plain variable.
+All settings are configured via environment variables or a `.env` file. Docker secrets are supported via the `_FILE` suffix on any `GOVEE_*` variable (e.g. `GOVEE_API_KEY_FILE=/run/secrets/govee_api_key`). When a `_FILE` variable is set, that file is the value: if it cannot be read, the bridge stops with an error naming the variable instead of falling back to the plain variable.
 
 | Variable                     | Required | Default         | Description                                                                                                             |
 | ---------------------------- | -------- | --------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -53,7 +53,7 @@ All settings are configured via environment variables or a `.env` file. Docker s
 | `GOVEE_MQTT_USER`            | No       | —               | MQTT username                                                                                                           |
 | `GOVEE_MQTT_PASSWORD`        | No       | —               | MQTT password                                                                                                           |
 | `GOVEE_HASS_DISCO_PREFIX`    | No       | `homeassistant` | HA MQTT discovery prefix                                                                                                |
-| `GOVEE_CACHE_DIR`            | No       | `/data`         | Directory for SQLite cache and IoT certs                                                                                |
+| `GOVEE_CACHE_DIR`            | No       | `/data`         | Directory for the IoT certs and key                                                                                     |
 | `GOVEE_LAN_ENABLED`          | No       | `true`          | Enable LAN discovery and control                                                                                        |
 | `GOVEE_LAN_BROADCAST_ALL`    | No       | `false`         | Broadcast to all interface addresses (multi-subnet setups)                                                              |
 | `GOVEE_LAN_BROADCAST_GLOBAL` | No       | `true`          | Send to 255.255.255.255 global broadcast                                                                                |
@@ -128,7 +128,10 @@ make format   # the canonical formatter (never a bare `ruff format`)
 app/
 ├── main.py                  # Entry point: startup, polling, MQTT loop
 ├── config.py                # Env vars with _FILE Docker secret support
-├── cache.py                 # SQLite async cache
+├── core/                    # Shared helpers
+│   ├── color.py             # The RGB color value
+│   ├── logging_config.py    # Log setup (JSON or text)
+│   └── log_limit.py         # Limits repeated log lines
 ├── platform_api/            # Govee Platform API v1 (REST)
 │   ├── models.py            # Pydantic v2 models
 │   └── client.py            # httpx REST client
@@ -152,6 +155,8 @@ app/
 │   ├── mqtt_client.py       # aiomqtt wrapper with reconnect
 │   ├── discovery.py         # HA device/origin config builders
 │   ├── router.py            # MQTT command dispatch
+│   ├── command_queue.py     # Commands in order per device
+│   ├── topics.py            # Text that is safe in an MQTT topic
 │   ├── light.py             # Light entity
 │   ├── switch.py            # Switch entity
 │   ├── sensor.py            # Sensor entity
@@ -165,11 +170,12 @@ app/
 │   ├── heartbeat.py         # Touches /tmp/alive; scripts/healthcheck.py reads it (Dockerfile HEALTHCHECK)
 │   └── check.py             # Whether the web API answers (asked before each beat)
 └── web/                     # Web UI
-    └── server.py            # aiohttp REST API + static serving
+    ├── server.py            # aiohttp REST API + static serving
+    └── connection_limit.py  # Connections one address can hold
 ```
 
 ## License
 
 MIT License. See [LICENSE.md](LICENSE.md).
 
-This project is a Python port of [govee2mqtt](https://github.com/wez/govee2mqtt) by Wez Furlong (still actively maintained upstream); his copyright notice is preserved per MIT.
+This project is a Python port of [govee2mqtt](https://github.com/wez/govee2mqtt) by Wez Furlong (still actively maintained upstream). No Rust source is bundled here. The original is also under the MIT License, and its copyright notice is kept in the license file.

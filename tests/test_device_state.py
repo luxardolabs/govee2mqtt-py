@@ -178,7 +178,7 @@ class TestLanDeviceState:
     def test_lan_status_produces_state(self) -> None:
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         device.set_lan_device(
-            LanDevice(ip="10.10.7.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
+            LanDevice(ip="192.0.2.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
         )
         device.set_lan_device_status(
             LanDeviceStatus(
@@ -199,7 +199,7 @@ class TestLanDeviceState:
     def test_lan_status_off(self) -> None:
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         device.set_lan_device(
-            LanDevice(ip="10.10.7.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
+            LanDevice(ip="192.0.2.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
         )
         device.set_lan_device_status(
             LanDeviceStatus(
@@ -218,7 +218,7 @@ class TestLanDeviceState:
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         assert device.has_lan is False
         device.set_lan_device(
-            LanDevice(ip="10.10.7.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
+            LanDevice(ip="192.0.2.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
         )
         assert device.has_lan is True
 
@@ -265,7 +265,7 @@ class TestMultiSourceMerge:
             )
         )
         device.set_lan_device(
-            LanDevice(ip="10.10.7.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
+            LanDevice(ip="192.0.2.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
         )
         return device
 
@@ -372,7 +372,7 @@ class TestMultiSourceMerge:
         """Device with LAN but no HTTP info still produces state."""
         device = Device("H6072", "AA:BB:CC:DD:EE:FF:00:11")
         device.set_lan_device(
-            LanDevice(ip="10.10.7.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
+            LanDevice(ip="192.0.2.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
         )
         device.set_lan_device_status(
             LanDeviceStatus(

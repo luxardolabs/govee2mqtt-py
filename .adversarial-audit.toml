@@ -39,7 +39,7 @@ out_of_scope = [
 history = [
   "GOVEE2MQTT-13: web UI controlled devices via unauthenticated GET (CSRF / DNS rebinding); fixed with POST + Host guard",
   "GOVEE2MQTT-19: web guard and scene cache findings over three adversarial rounds (IDNA host forms, malformed Origin, proxy Host port, scene fetch stampede)",
-  "GOVEE2MQTT-20: dev stack on ll30 needed its own broker so it could not drive the live house lights on tyle01",
+  "GOVEE2MQTT-20: the dev stack needed its own broker so it could not drive the live house lights",
   "GOVEE2MQTT-21: runtime image carried 6 fixable HIGH CVEs via pip and zlib",
 ]
 

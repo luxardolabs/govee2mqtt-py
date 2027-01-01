@@ -21,7 +21,7 @@ from app.lan_api.models import (
 class TestLanDevice:
     def test_from_scan_response_full(self) -> None:
         data = {
-            "ip": "10.10.7.54",
+            "ip": "192.0.2.54",
             "device": "AA:BB:CC:DD:EE:FF:00:11",
             "sku": "H6072",
             "bleVersionHard": "3.01.01",
@@ -29,9 +29,9 @@ class TestLanDevice:
             "wifiVersionHard": "1.00.10",
             "wifiVersionSoft": "1.02.03",
         }
-        dev = LanDevice.from_scan_response(data, "10.10.7.54")
+        dev = LanDevice.from_scan_response(data, "192.0.2.54")
         assert dev is not None
-        assert dev.ip == "10.10.7.54"
+        assert dev.ip == "192.0.2.54"
         assert dev.device == "AA:BB:CC:DD:EE:FF:00:11"
         assert dev.sku == "H6072"
         assert dev.ble_version_hard == "3.01.01"
@@ -42,9 +42,9 @@ class TestLanDevice:
             "device": "AA:BB:CC:DD:EE:FF:00:22",
             "sku": "H6841",
         }
-        dev = LanDevice.from_scan_response(data, "10.10.30.196")
+        dev = LanDevice.from_scan_response(data, "192.0.2.196")
         assert dev is not None
-        assert dev.ip == "10.10.30.196"
+        assert dev.ip == "192.0.2.196"
         assert dev.device == "AA:BB:CC:DD:EE:FF:00:22"
         assert dev.sku == "H6841"
 
@@ -225,7 +225,7 @@ class TestParseLanMessage:
                 "msg": {
                     "cmd": "scan",
                     "data": {
-                        "ip": "10.10.7.54",
+                        "ip": "192.0.2.54",
                         "device": "AA:BB:CC:DD:EE:FF:00:11",
                         "sku": "H6072",
                     },

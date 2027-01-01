@@ -80,10 +80,10 @@ class TestDeviceToJson:
     def test_with_lan_device(self) -> None:
         device = _make_device()
         device.set_lan_device(
-            LanDevice(ip="10.10.7.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
+            LanDevice(ip="192.0.2.54", device="AA:BB:CC:DD:EE:FF:00:11", sku="H6072")
         )
         data = device_to_json(device)
-        assert data["ip"] == "10.10.7.54"
+        assert data["ip"] == "192.0.2.54"
         assert data["has_lan"] is True
 
     def test_state_shape(self, monkeypatch: pytest.MonkeyPatch) -> None:
