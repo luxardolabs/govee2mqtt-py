@@ -5,8 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, finite_int, origin_info
-from app.hass.light import AVAILABILITY_TOPIC
+from app.hass.discovery import device_availability, device_info, finite_int, origin_info
 from app.hass.work_mode import ParsedWorkMode
 from app.platform_api.models import DeviceType
 
@@ -33,8 +32,7 @@ def build_humidifier_discovery_config(
         "target_humidity_state_topic": f"gv2mqtt/humidifier/{topic_id}/notify-target",
         "mode_command_topic": f"gv2mqtt/humidifier/{topic_id}/set-mode",
         "mode_state_topic": f"gv2mqtt/humidifier/{topic_id}/notify-mode",
-        "availability_topic": AVAILABILITY_TOPIC,
-        "payload_available": "online",
+        **device_availability(topic_id),
         "payload_on": "ON",
         "payload_off": "OFF",
         "device_class": device_class,

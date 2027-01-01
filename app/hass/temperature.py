@@ -10,8 +10,7 @@ import math
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, origin_info
-from app.hass.light import AVAILABILITY_TOPIC
+from app.hass.discovery import device_availability, device_info, origin_info
 from app.platform_api.models import DeviceCapability
 
 
@@ -105,8 +104,7 @@ def build_temperature_number_config(
         "name": "Target Temperature",
         "command_topic": f"gv2mqtt/{topic_id}/set-temperature/{instance}/{unit}",
         "state_topic": f"gv2mqtt/{topic_id}/advise-set-temperature",
-        "availability_topic": AVAILABILITY_TOPIC,
-        "payload_available": "online",
+        **device_availability(topic_id),
         "min": float(min_temp),
         "max": float(max_temp),
         "step": 1.0,

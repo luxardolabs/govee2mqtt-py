@@ -4,6 +4,7 @@ import pytest
 
 from app.device.device import Device
 from app.hass.button import build_request_data_button_config
+from app.hass.discovery import device_availability
 from app.hass.select import build_scene_select_config
 from app.hass.sensor import (
     build_property_sensor_config,
@@ -94,10 +95,12 @@ class TestSwitchDiscoveryConfig:
             config["state_topic"]
             == "gv2mqtt/switch/AABBCCDDEEFF0011/state/gradientToggle"
         )
-        assert config["availability_topic"] == "gv2mqtt/availability"
+        assert (
+            config["availability"]
+            == device_availability("AABBCCDDEEFF0011")["availability"]
+        )
         assert config["payload_on"] == "ON"
         assert config["payload_off"] == "OFF"
-        assert config["payload_available"] == "online"
 
     def test_device_info(self) -> None:
         device = _make_device()

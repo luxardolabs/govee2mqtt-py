@@ -5,8 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, finite_int, origin_info
-from app.hass.light import AVAILABILITY_TOPIC
+from app.hass.discovery import device_availability, device_info, finite_int, origin_info
 from app.hass.topics import topic_safe_string
 
 
@@ -34,8 +33,7 @@ def build_number_discovery_config(
         "name": label,
         "command_topic": f"gv2mqtt/number/{topic_id}/command/{safe_mode}/{work_mode_value}",
         "state_topic": f"gv2mqtt/number/{topic_id}/state/{safe_mode}",
-        "availability_topic": AVAILABILITY_TOPIC,
-        "payload_available": "online",
+        **device_availability(topic_id),
         "min": float(value_range[0]),
         "max": float(value_range[1]),
         "step": 1.0,

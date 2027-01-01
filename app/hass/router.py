@@ -14,7 +14,11 @@ from app.hass.button import (
     build_request_data_button_config,
     build_work_mode_preset_button_config,
 )
-from app.hass.discovery import mired_to_kelvin
+from app.hass.discovery import (
+    AVAILABILITY_TOPIC,
+    device_availability_topic,
+    mired_to_kelvin,
+)
 from app.hass.humidifier import (
     build_humidifier_discovery_config,
     build_humidifier_mode_payload,
@@ -23,7 +27,6 @@ from app.hass.humidifier import (
     get_humidity_range,
 )
 from app.hass.light import (
-    AVAILABILITY_TOPIC,
     build_light_discovery_config,
     build_light_state_payload,
     build_segment_light_discovery_config,
@@ -169,6 +172,9 @@ class HassRouter:
         await self.mqtt.publish(AVAILABILITY_TOPIC, "online", retain=True)
 
         # Publish initial state for all entities
+        for device in api_devices:
+            await self._publish_availability(device)
+
         for device in light_devices:
             try:
                 await self._publish_light_state(device)
@@ -534,12 +540,26 @@ class HassRouter:
 
     async def notify_device_state(self, device: Device) -> None:
         """Publish current state for a device."""
+        await self._publish_availability(device)
         if device.device_type() == DeviceType.LIGHT:
             await self._publish_light_state(device)
 
         # Always publish extra entity states if registered
         if device.id in self._registrations:
             await self._publish_extra_entity_states(device)
+
+    async def _publish_availability(self, device: Device) -> None:
+        """Say whether the device can be reached, for Home Assistant to grey it out if not.
+
+        Retained, as the bridge's own is: an entity stays unavailable until both are known.
+        """
+        if device.http_device_info is None:
+            return  # only devices the account lists have entities
+        await self.mqtt.publish(
+            device_availability_topic(device.topic_safe_id()),
+            "online" if device.is_online() else "offline",
+            retain=True,
+        )
 
     async def _publish_light_state(self, device: Device) -> None:
         """Publish a light's state; Home Assistant shows "unknown" until it has been read."""

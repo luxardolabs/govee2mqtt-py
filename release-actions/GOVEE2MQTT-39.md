@@ -1,0 +1,1 @@
+Heads-up for the release notes: a device the Govee cloud reports offline now shows as unavailable in Home Assistant, so an automation or a dashboard button cannot command it until it is back. Its status sensor and "Request Platform API State" button stay usable.

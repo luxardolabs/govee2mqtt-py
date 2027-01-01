@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from app.device.device import CLOUD_SETTLE_TIME, Device
@@ -39,7 +40,11 @@ SWITCH_READ_INTERVAL = 1800.0
 # ... and this soon after a failed read
 SWITCH_READ_RETRY = 300.0
 
-# The colour-temperature range for a device with no quirk and no Platform API
+# A light that no longer answers over the LAN or IoT has the cloud asked about it this often:
+# only the cloud says that it is offline, and each answer costs the account's daily quota.
+SILENT_LIGHT_READ_INTERVAL = timedelta(minutes=30)
+
+# The color-temperature range for a device with no quirk and no Platform API
 # capability to say otherwise (the quirks table's default).
 DEFAULT_COLOR_TEMP_RANGE = (2000, 9000)
 
@@ -76,6 +81,8 @@ class StateManager:
         self._switch_read_due: dict[
             str, float
         ] = {}  # loop time of the next switch read
+        # when the cloud was last asked about each light that no longer answers
+        self._silent_light_asked_at: dict[str, datetime] = {}
         self._switches_unreported: set[str] = set()  # the cloud has no value for theirs
         self._removed_ids: set[str] = set()  # left the account while the bridge runs
         self._closed = False
@@ -279,11 +286,16 @@ class StateManager:
                 assert self._iot_client is not None
                 assert device.undoc_device_topic is not None
                 await self._iot_client.request_status(device.undoc_device_topic)
-                if device.device_type() == DeviceType.LIGHT and device.is_known():
+                if (
+                    device.device_type() == DeviceType.LIGHT
+                    and device.is_known()
+                    and not self._silent_light_is_due(device)
+                ):
                     device.set_last_polled()
                     return True  # IoT will push state asynchronously
                 # An IoT push holds only a light's state, and a light may never send a
-                # complete one: read an appliance, or a light not read yet, from the cloud.
+                # complete one: read an appliance, a light not read yet, or one that has
+                # stopped answering, from the cloud.
             except Exception:
                 logger.warning(
                     "IoT poll failed for %s; falling back to the next transport",
@@ -295,6 +307,21 @@ class StateManager:
         if not device.http_device_info:
             return False
         return await self._read_platform_state(device)
+
+    def _silent_light_is_due(self, device: Device) -> bool:
+        """Whether to ask the cloud about a light that has stopped answering."""
+        if device.heard_recently():
+            self._silent_light_asked_at.pop(device.id, None)
+            return False
+        now = datetime.now(UTC)
+        asked = self._silent_light_asked_at.get(device.id)
+        if asked is None and device.last_heard() is None:
+            # It never answered: the read that made it known counts as the first.
+            asked = device.last_http_device_state_update
+        if asked is not None and now - asked < SILENT_LIGHT_READ_INTERVAL:
+            return False
+        self._silent_light_asked_at[device.id] = now
+        return True
 
     def _switch_read_is_due(self, device: Device) -> bool:
         return (

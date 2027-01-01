@@ -8,6 +8,7 @@ from typing import Any
 from app.device.device import Device
 from app.device.quirks import resolve_quirk
 from app.hass.discovery import (
+    device_availability,
     device_info,
     kelvin_to_mired,
     origin_info,
@@ -16,8 +17,6 @@ from app.platform_api.client import GoveeApiClient
 from app.platform_api.models import DeviceCapabilityKind, DeviceType
 
 logger = logging.getLogger(__name__)
-
-AVAILABILITY_TOPIC = "gv2mqtt/availability"
 
 
 def build_light_discovery_config(
@@ -46,12 +45,11 @@ def build_light_discovery_config(
         "unique_id": f"gv2mqtt-{topic_id}",
         "command_topic": f"gv2mqtt/light/{topic_id}/command",
         "state_topic": f"gv2mqtt/light/{topic_id}/state",
-        "availability_topic": AVAILABILITY_TOPIC,
+        **device_availability(topic_id),
         "brightness": device.supports_brightness(),
         "brightness_scale": 100,
         "supported_color_modes": supported_color_modes,
         "effect": True,
-        "payload_available": "online",
         "device": device_info(
             name=device.name(),
             model=device.sku,
@@ -193,12 +191,11 @@ def build_segment_light_discovery_config(
         "name": f"Segment {seg_label}",
         "command_topic": f"gv2mqtt/light/{topic_id}/command/{segment_num}",
         "state_topic": f"gv2mqtt/light/{topic_id}/state/{segment_num}",
-        "availability_topic": AVAILABILITY_TOPIC,
+        **device_availability(topic_id),
         "brightness": True,
         "brightness_scale": 100,
         "supported_color_modes": ["rgb"],
         "optimistic": True,
-        "payload_available": "online",
         "device": device_info(
             name=device.name(),
             model=device.sku,

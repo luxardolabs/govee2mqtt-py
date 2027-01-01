@@ -38,6 +38,10 @@ class ActiveSceneInfo:
 # How long the cloud may go on reporting the values from before a command.
 CLOUD_SETTLE_TIME = timedelta(seconds=10)
 
+# A device that answered over the LAN or IoT this recently is online, whatever the cloud says.
+# Lights are asked every 30 seconds, so this is four answers missed.
+HEARD_RECENTLY = timedelta(seconds=120)
+
 
 def _is_number(value: object) -> bool:
     return (
@@ -263,6 +267,27 @@ class Device:
         self.iot_device_status = status
         self.last_iot_device_status_update = datetime.now(UTC)
         self._clear_scene_if_color_changed()
+
+    def last_heard(self) -> datetime | None:
+        """When the device itself last reported, over the LAN or IoT."""
+        reports = [
+            at
+            for at in (
+                self.last_lan_device_status_update,
+                self.last_iot_device_status_update,
+            )
+            if at is not None
+        ]
+        return max(reports, default=None)
+
+    def heard_recently(self) -> bool:
+        heard = self.last_heard()
+        return heard is not None and datetime.now(UTC) - heard < HEARD_RECENTLY
+
+    def is_online(self) -> bool:
+        """False only when the cloud reports it offline and the device has not reported since."""
+        state = self.device_state()
+        return state is None or state.online is not False or self.heard_recently()
 
     def is_known(self) -> bool:
         """Whether its state has been read: a cloud answer may leave a light's power empty."""

@@ -58,7 +58,7 @@ def device_to_json(device: Device) -> dict[str, Any]:
     if state is not None and device.is_known():
         result["state"] = {
             "on": state.on,
-            "online": state.online,
+            "online": device.is_online(),
             "brightness": state.brightness,
             "color": {"r": state.color.r, "g": state.color.g, "b": state.color.b},
             "kelvin": state.kelvin,

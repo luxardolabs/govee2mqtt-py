@@ -6,8 +6,7 @@ import re
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, finite_int, origin_info
-from app.hass.light import AVAILABILITY_TOPIC
+from app.hass.discovery import device_availability, device_info, finite_int, origin_info
 
 
 def camel_case_to_display(name: str) -> str:
@@ -29,10 +28,9 @@ def build_switch_discovery_config(
         "name": camel_case_to_display(instance),
         "command_topic": f"gv2mqtt/switch/{topic_id}/command/{instance}",
         "state_topic": f"gv2mqtt/switch/{topic_id}/state/{instance}",
-        "availability_topic": AVAILABILITY_TOPIC,
+        **device_availability(topic_id),
         "payload_on": "ON",
         "payload_off": "OFF",
-        "payload_available": "online",
         "device": device_info(
             name=device.name(),
             model=device.sku,

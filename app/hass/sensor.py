@@ -5,8 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, origin_info
-from app.hass.light import AVAILABILITY_TOPIC
+from app.hass.discovery import (
+    AVAILABILITY_TOPIC,
+    device_availability,
+    device_info,
+    origin_info,
+)
 
 # Map capability instances to HA device_class and unit
 # Temperature unit is overridden by the configured scale at registration time
@@ -41,8 +45,8 @@ def build_status_sensor_config(device: Device) -> dict[str, Any]:
 
 
 def build_status_sensor_state(device: Device) -> str:
-    """Return 'Available' if device has any state, 'Unavailable' otherwise."""
-    if device.device_state() is not None:
+    """Return 'Available' if the device has a state and can be reached, else 'Unavailable'."""
+    if device.device_state() is not None and device.is_online():
         return "Available"
     return "Unavailable"
 
@@ -64,8 +68,7 @@ def build_property_sensor_config(
         "unique_id": unique_id,
         "name": instance,
         "state_topic": f"gv2mqtt/sensor/{unique_id}/state",
-        "availability_topic": AVAILABILITY_TOPIC,
-        "payload_available": "online",
+        **device_availability(topic_id),
         "device": device_info(
             name=device.name(),
             model=device.sku,

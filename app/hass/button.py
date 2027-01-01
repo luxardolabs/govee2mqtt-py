@@ -5,8 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, origin_info
-from app.hass.light import AVAILABILITY_TOPIC
+from app.hass.discovery import (
+    AVAILABILITY_TOPIC,
+    device_availability,
+    device_info,
+    origin_info,
+)
 from app.hass.topics import topic_safe_string
 
 
@@ -58,8 +62,7 @@ def build_work_mode_preset_button_config(
         "name": label,
         "command_topic": f"gv2mqtt/number/{topic_id}/command/{safe_mode}/{mode_num}",
         "payload_press": str(value),
-        "availability_topic": AVAILABILITY_TOPIC,
-        "payload_available": "online",
+        **device_availability(topic_id),
         "device": device_info(
             name=device.name(),
             model=device.sku,

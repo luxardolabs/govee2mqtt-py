@@ -1,7 +1,7 @@
 """Test HA discovery config generation."""
 
 from app.device.device import Device
-from app.hass.discovery import kelvin_to_mired, mired_to_kelvin
+from app.hass.discovery import device_availability, kelvin_to_mired, mired_to_kelvin
 from app.hass.light import (
     build_light_discovery_config,
     build_light_state_payload,
@@ -96,13 +96,15 @@ class TestLightDiscoveryConfig:
         assert config["unique_id"] == "gv2mqtt-AABBCCDDEEFF0011"
         assert config["command_topic"] == "gv2mqtt/light/AABBCCDDEEFF0011/command"
         assert config["state_topic"] == "gv2mqtt/light/AABBCCDDEEFF0011/state"
-        assert config["availability_topic"] == "gv2mqtt/availability"
+        assert (
+            config["availability"]
+            == device_availability("AABBCCDDEEFF0011")["availability"]
+        )
         assert config["brightness"] is True
         assert config["brightness_scale"] == 100
         assert "rgb" in config["supported_color_modes"]
         assert "color_temp" in config["supported_color_modes"]
         assert config["effect"] is True
-        assert config["payload_available"] == "online"
 
     def test_mired_range(self) -> None:
         device = _make_light_device()

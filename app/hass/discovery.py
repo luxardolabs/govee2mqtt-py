@@ -7,6 +7,28 @@ from typing import Any
 
 from app import __version__
 
+# The bridge's own state: its last will sets this to "offline".
+AVAILABILITY_TOPIC = "gv2mqtt/availability"
+
+
+def device_availability_topic(topic_id: str) -> str:
+    """Where the bridge says whether one device can be reached."""
+    return f"{AVAILABILITY_TOPIC}/{topic_id}"
+
+
+def device_availability(topic_id: str) -> dict[str, Any]:
+    """Discovery fields of an entity that is available while the bridge and its device are."""
+    return {
+        "availability": [
+            {"topic": AVAILABILITY_TOPIC, "payload_available": "online"},
+            {
+                "topic": device_availability_topic(topic_id),
+                "payload_available": "online",
+            },
+        ],
+        "availability_mode": "all",
+    }
+
 
 def device_info(name: str, model: str, identifiers: list[str]) -> dict[str, Any]:
     """Build the HA device registry block."""

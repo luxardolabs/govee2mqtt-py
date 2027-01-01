@@ -5,8 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.device.device import Device
-from app.hass.discovery import device_info, finite_int, origin_info
-from app.hass.light import AVAILABILITY_TOPIC
+from app.hass.discovery import device_availability, device_info, finite_int, origin_info
 from app.hass.work_mode import ParsedWorkMode
 
 
@@ -28,8 +27,7 @@ def build_scene_select_config(
         "name": "Scene",
         "command_topic": f"gv2mqtt/{topic_id}/set-mode-scene",
         "state_topic": f"gv2mqtt/{topic_id}/notify-mode-scene",
-        "availability_topic": AVAILABILITY_TOPIC,
-        "payload_available": "online",
+        **device_availability(topic_id),
         "options": options,
         "device": device_info(
             name=device.name(),
@@ -55,8 +53,7 @@ def build_work_mode_select_config(
         "name": "Mode",
         "command_topic": f"gv2mqtt/{topic_id}/set-work-mode",
         "state_topic": f"gv2mqtt/{topic_id}/notify-work-mode",
-        "availability_topic": AVAILABILITY_TOPIC,
-        "payload_available": "online",
+        **device_availability(topic_id),
         "options": mode_names,
         "device": device_info(
             name=device.name(),
