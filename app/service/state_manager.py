@@ -76,6 +76,7 @@ class StateManager:
         self._switch_read_due: dict[
             str, float
         ] = {}  # loop time of the next switch read
+        self._switches_unreported: set[str] = set()  # the cloud has no value for theirs
         self._removed_ids: set[str] = set()  # left the account while the bridge runs
         self._closed = False
 
@@ -153,6 +154,10 @@ class StateManager:
 
     # SKUs that are virtual groups, not real devices
     VIRTUAL_SKUS = {"SameModeGroup", "DreamViewScenic"}
+
+    # A group made in the Govee app takes commands, but the cloud refuses every state query
+    # for it, and each one costs the account's daily quota.
+    COMMAND_ONLY_SKUS = {"GeneralGroup"}
 
     async def enumerate_devices(self) -> None:
         """Fetch device list from the Platform API and update registry."""
@@ -293,7 +298,8 @@ class StateManager:
 
     def _switch_read_is_due(self, device: Device) -> bool:
         return (
-            device.has_extra_switches()
+            bool(device.extra_switches())
+            and device.id not in self._switches_unreported
             and device.device_type() == DeviceType.LIGHT
             and (self._can_use_lan(device) or self._can_use_iot(device))
             and asyncio.get_running_loop().time()
@@ -323,7 +329,7 @@ class StateManager:
         one read of the shared daily quota, a request is always answered by a
         read that starts after it, and results apply in the order they were read.
         """
-        if self._closed:
+        if self._closed or device.sku in self.COMMAND_ONLY_SKUS:
             return False
         if not switches_only:
             self._light_reads.add(device.id)
@@ -375,6 +381,10 @@ class StateManager:
                     self._switch_read_due[device.id] = loop.time() + SWITCH_READ_RETRY
                 return False
             device.set_http_device_state(state, switches_only=switches_only)
+            if device.cloud_leaves_switches_empty():
+                self._switches_unreported.add(device.id)
+            else:
+                self._switches_unreported.discard(device.id)
             if self._switch_read_due.get(device.id, 0.0) <= started:
                 self._switch_read_due[device.id] = started + SWITCH_READ_INTERVAL
             if not switches_only:

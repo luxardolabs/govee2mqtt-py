@@ -23,6 +23,7 @@ from app.platform_api.client import SERVER, GoveeApiClient
 from app.platform_api.models import (
     DeviceCapability,
     DeviceCapabilityKind,
+    DeviceCapabilityState,
     DeviceType,
     HttpDeviceInfo,
     HttpDeviceState,
@@ -175,6 +176,67 @@ async def test_a_light_without_extra_switches_costs_no_cloud_read() -> None:
     await rig.on_the_lan()
     assert await rig.sm.read_due_switches() == []
     assert rig.api.get_device_state.await_count == 0
+
+
+@pytest.mark.parametrize(
+    ("value", "online", "reads"),
+    [(1, True, 2), ("", True, 1), ("", False, 2)],
+    ids=["reported", "no-value", "no-value-offline"],
+)
+async def test_switches_the_cloud_has_no_value_for_are_not_asked_for_again(
+    value: Any, online: bool, reads: int
+) -> None:
+    rig = Rig()
+    await rig.on_the_lan()
+    await rig.router.register_with_hass()
+    state = _cloud_state(0)
+    for cap in state.capabilities:
+        if cap.instance == "gradientToggle":
+            cap.state = {"value": value}
+    at = {"type": "x", "instance": "online", "state": {"value": online}}
+    state.capabilities.append(DeviceCapabilityState.model_validate(at))
+    rig.api.get_device_state.return_value = state
+    await rig.sm.read_due_switches()
+    rig.sm._switch_read_due[LAMP] -= sm_mod.SWITCH_READ_INTERVAL
+    await rig.sm.read_due_switches()
+    assert rig.api.get_device_state.await_count == reads
+
+
+async def test_a_switch_the_cloud_has_no_value_for_keeps_the_commanded_position() -> (
+    None
+):
+    rig = Rig()
+    await rig.on_the_lan()
+    await rig.router.register_with_hass()
+    state = _cloud_state(0)
+    for cap in state.capabilities:
+        if cap.instance == "gradientToggle":
+            cap.state = {"value": ""}
+    rig.api.get_device_state.return_value = state
+    await rig.sm.read_due_switches()
+    await rig.router.dispatch_message(SWITCH_COMMAND, "ON")
+    await rig.settle()
+    rig.sm._switch_read_due[LAMP] -= sm_mod.SWITCH_READ_INTERVAL
+    await rig.sm.read_due_switches()
+    await rig.router.notify_all_states()
+    assert rig.last(SWITCH_STATE) == "ON"
+    assert rig.api.get_device_state.await_count == 1
+
+
+@pytest.mark.parametrize(("sku", "reads"), [("H6072", 3), ("GeneralGroup", 0)])
+async def test_an_app_group_is_commanded_and_never_read(sku: str, reads: int) -> None:
+    rig = Rig()
+    rig.api.get_devices.return_value = [_lamp().model_copy(update={"sku": sku})]
+    await rig.sm.enumerate_devices()
+    await rig.router.register_with_hass()
+    for _ in range(2):
+        await rig.sm.poll_all_devices()
+    await rig.router.dispatch_message(
+        f"gv2mqtt/light/{TOPIC}/command", '{"state":"ON"}'
+    )
+    await rig.settle()
+    assert rig.api.set_power_state.await_count == 1
+    assert rig.api.get_device_state.await_count == reads
 
 
 async def test_a_switch_command_shows_at_once_and_is_checked_after_the_cloud_settles() -> (

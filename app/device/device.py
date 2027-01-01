@@ -156,11 +156,21 @@ class Device:
             return self.http_device_info.capability_by_instance(instance)
         return None
 
-    def has_extra_switches(self) -> bool:
-        """Whether it has a switch besides the light's own: only the cloud reports those."""
-        return self.http_device_info is not None and any(
-            cap.kind in TOGGLE_KINDS and cap.instance not in LIGHT_HANDLED_INSTANCES
+    def extra_switches(self) -> list[str]:
+        """Its switches besides the light's own: no transport but the cloud reports those."""
+        if self.http_device_info is None:
+            return []
+        return [
+            cap.instance
             for cap in self.http_device_info.capabilities
+            if cap.kind in TOGGLE_KINDS and cap.instance not in LIGHT_HANDLED_INSTANCES
+        ]
+
+    def cloud_leaves_switches_empty(self) -> bool:
+        """Whether the last cloud read had no value for any extra switch of a light it
+        reached. Some models never have one; an offline light may have one later."""
+        return self._reported("online") is not False and not any(
+            _is_number(self._reported(instance)) for instance in self.extra_switches()
         )
 
     # ------------------------------------------------------------------

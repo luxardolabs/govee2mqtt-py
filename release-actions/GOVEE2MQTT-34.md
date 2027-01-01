@@ -1,0 +1,1 @@
+- **Say that a group made in the Govee app no longer uses up the daily quota.** Its state was asked for every 30 seconds, about 2,880 calls a day, and Govee never answers. It can still be controlled, and shows as unknown.
