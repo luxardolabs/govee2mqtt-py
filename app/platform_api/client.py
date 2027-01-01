@@ -129,6 +129,8 @@ class GoveeApiClient:
             },
         )
         parsed = GetDeviceStateResponse.model_validate(data)
+        if parsed.code != 200:
+            raise RuntimeError(f"state query refused: {parsed.code} {parsed.message}")
         return parsed.payload
 
     # ------------------------------------------------------------------

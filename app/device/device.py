@@ -52,6 +52,10 @@ def _is_number(value: object) -> bool:
     )
 
 
+def _is_recent(at: float | None) -> bool:
+    return at is not None and time.monotonic() - at < HEARD_RECENTLY
+
+
 class Device:
     """Represents a Govee device, tracking state from multiple sources."""
 
@@ -97,7 +101,9 @@ class Device:
         self.silent_lan_polls = 0
 
         # Whether it can be reached, apart from its state; times are of the monotonic clock
-        self.heard_at: float | None = None  # it last reported over the LAN or IoT
+        self.poll_tried = False  # a poll has ended, whether it could read it or not
+        self.heard_at: float | None = None  # it last sent anything over the LAN or IoT
+        self.reported_at: float | None = None  # ... that held its state
         self.cloud_read_at: float | None = None  # the cloud last answered about it
         self.cloud_says_offline = False  # in that answer
         # The cloud lookups of a light that stopped answering (StateManager)
@@ -267,7 +273,7 @@ class Device:
         old = self.lan_device_status
         self.lan_device_status = status
         self.last_lan_device_status_update = datetime.now(UTC)
-        self._note_heard()
+        self._note_reported()
         self._clear_scene_if_color_changed()
         if old is None:
             return True
@@ -282,18 +288,19 @@ class Device:
         """Update IoT device status."""
         self.iot_device_status = status
         self.last_iot_device_status_update = datetime.now(UTC)
-        self._note_heard()
+        self._note_reported()
         self._clear_scene_if_color_changed()
 
-    def _note_heard(self) -> None:
-        self.heard_at = time.monotonic()
+    def _note_reported(self) -> None:
+        self.heard_at = self.reported_at = time.monotonic()
         self.lookups_while_silent = 0
 
     def heard_recently(self) -> bool:
-        return (
-            self.heard_at is not None
-            and time.monotonic() - self.heard_at < HEARD_RECENTLY
-        )
+        return _is_recent(self.heard_at)
+
+    def reported_recently(self) -> bool:
+        """Whether its state is its own and current. A push without one is not a report."""
+        return _is_recent(self.reported_at)
 
     def has_own_report(self) -> bool:
         """Whether it holds a state the device itself gave, over the LAN or IoT."""
@@ -313,7 +320,7 @@ class Device:
         return (
             state.says_offline()
             or not _is_number(value)
-            or (self.heard_at is not None and self.heard_at >= asked_at)
+            or (self.reported_at is not None and self.reported_at >= asked_at)
         )
 
     def is_online(self) -> bool:
@@ -342,7 +349,7 @@ class Device:
         Returns False, changing nothing, for one that says nothing about the light, or too
         little about a light not read yet. Any push shows that the device can be reached.
         """
-        self._note_heard()
+        self.heard_at = time.monotonic()
         state = self.device_state() if self.is_known() else None
         if not packet.has_light_value() or (state is None and not packet.is_complete()):
             return False

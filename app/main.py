@@ -58,8 +58,7 @@ async def periodic_state_poll(state_manager: StateManager, router: HassRouter) -
     await asyncio.sleep(20)
     while True:
         try:
-            await state_manager.poll_all_devices()
-            await router.notify_all_states()
+            await state_manager.poll_all_devices(router.notify_device_state)
         except Exception as exc:
             logger.exception("Error in periodic poll: %s", exc)
         await asyncio.sleep(POLL_INTERVAL)
@@ -426,7 +425,13 @@ async def run() -> None:
         # Startup is complete: from here the container healthcheck reads this process as alive.
         tasks.append(asyncio.create_task(heartbeat(HEARTBEAT_FILE, config.http_port)))
 
-        # Wait for startup to settle, then register
+        # Read the devices while startup settles, so that they are registered with a state; one
+        # the cloud is slow to answer about is published when its read ends.
+        tasks.append(
+            asyncio.create_task(
+                state_manager.poll_all_devices(router.notify_device_state)
+            )
+        )
         logger.info(
             "Waiting %ds before registering with Home Assistant",
             HASS_REGISTER_DELAY,

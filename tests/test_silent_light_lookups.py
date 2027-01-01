@@ -192,7 +192,7 @@ async def test_a_read_that_ends_after_the_removal_leaves_it_offline(
     rig, lamp = await _rig(online=True, iot=True)
     await rig.router.register_with_hass()
     gate = asyncio.Event()
-    answer = rig.api.get_device_state.return_value
+    answer: HttpDeviceState = rig.api.get_device_state.return_value
 
     async def cloud(_info: object) -> HttpDeviceState:
         await gate.wait()
@@ -239,7 +239,7 @@ async def test_pressing_the_button_does_not_delay_the_next_lookup(
 async def test_failed_lookups_do_not_delay_the_next(failures: int) -> None:
     rig, lamp = await _rig(online=False, iot=True)
     _iot_answer(lamp)
-    answer = rig.api.get_device_state.return_value
+    answer: HttpDeviceState = rig.api.get_device_state.return_value
     rig.api.get_device_state.side_effect = [
         *[RuntimeError("503")] * failures,
         *[answer] * 50,
@@ -323,8 +323,9 @@ async def test_one_short_device_list_after_a_restart_takes_nothing_away() -> Non
     lamp = rig.api.get_devices.return_value
     rig = Rig()
     rig.router.note_retained_availability(TOPIC, "online")
-    for answer in ([], [], lamp, [], []):
-        rig.api.get_devices.return_value = answer
+    answers: list[list[Any]] = [[], [], lamp, [], []]
+    for devices in answers:
+        rig.api.get_devices.return_value = devices
         await rig.sm.enumerate_devices()
         await rig.router.forget_removed_devices()
     assert (DEVICE_TOPIC, "offline", True) not in rig.mqtt.published
@@ -368,8 +369,7 @@ def test_the_bridge_asks_the_broker_what_an_earlier_run_left(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _patch_run(monkeypatch, sigterm=False)
-    mqtt = main_mod.MqttClient(host="any")
+    mqtt = MagicMock(connect=AsyncMock(), disconnect=AsyncMock(), subscribe=AsyncMock())
+    monkeypatch.setattr(main_mod, "MqttClient", lambda **_kwargs: mqtt)
     main_mod.main()
-    subscribe = mqtt.subscribe
-    assert isinstance(subscribe, AsyncMock)
-    assert call("gv2mqtt/availability/+") in subscribe.await_args_list
+    assert call("gv2mqtt/availability/+") in mqtt.subscribe.await_args_list

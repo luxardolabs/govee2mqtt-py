@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from app.device.device import CLOUD_SETTLE_TIME, Device
@@ -290,7 +291,7 @@ class StateManager:
                 if device.device_type() == DeviceType.LIGHT and (
                     device.is_known() or not device.is_online()
                 ):
-                    if not device.heard_recently() and (
+                    if not device.reported_recently() and (
                         requested or self._silent_light_is_due(device)
                     ):
                         return await self._look_up_silent_light(device, requested)
@@ -313,7 +314,7 @@ class StateManager:
     def _silent_light_is_due(self, device: Device) -> bool:
         """Whether a light that has stopped answering is to be looked up in the cloud again."""
         last = device.looked_up_at
-        if last is None and device.heard_at is None:
+        if last is None and device.reported_at is None:
             last = device.cloud_read_at  # it never answered: its first read counts
         soon = device.lookups_while_silent < 2
         interval = SILENT_LOOKUP_SOON if soon else SILENT_LOOKUP_INTERVAL
@@ -331,7 +332,7 @@ class StateManager:
         read = await self._read_platform_state(
             device, switches_only=first and device.has_own_report()
         )
-        if read and not requested and not device.heard_recently():
+        if read and not requested and not device.reported_recently():
             device.lookups_while_silent += 1
         return read
 
@@ -432,8 +433,13 @@ class StateManager:
                 device.set_last_polled()
             return True
 
-    async def poll_all_devices(self) -> None:
+    async def poll_all_devices(
+        self, publish: Callable[[Device], Awaitable[None]] | None = None
+    ) -> None:
         """Poll state for all registered devices, a few at a time.
+
+        *publish* gets each device when its own poll ends, so that one the cloud is slow to
+        answer about does not hold back the others.
 
         A LAN device that does not answer holds its poll for the LAN timeout, so
         polls run concurrently (bounded by POLL_CONCURRENCY) and one silent device
@@ -443,11 +449,17 @@ class StateManager:
 
         async def poll_one(device: Device) -> None:
             async with gate:
+                # one odd answer does not keep the others from being published
                 try:
                     await self.poll_device(device)
                 except Exception:
-                    # one odd answer does not keep the others from being published
                     logger.exception("Could not poll %s", device)
+                device.poll_tried = True
+            if publish is not None:
+                try:
+                    await publish(device)
+                except Exception:
+                    logger.exception("Could not publish the state of %s", device)
 
         await asyncio.gather(
             *(

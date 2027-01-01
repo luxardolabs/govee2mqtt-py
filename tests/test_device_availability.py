@@ -58,7 +58,7 @@ def _iot_answer(device: Device) -> None:
 
 def _age(device: Device, seconds: float) -> None:
     """Let *seconds* pass for everything the bridge remembers about the device."""
-    for name in ("heard_at", "cloud_read_at", "looked_up_at"):
+    for name in ("heard_at", "reported_at", "cloud_read_at", "looked_up_at"):
         at = getattr(device, name)
         if at is not None:
             setattr(device, name, at - seconds)

@@ -136,7 +136,7 @@ class HassRouter:
         for device_id in list(self._registered_names):
             if self.state_manager.get_device_by_id(device_id) is not None:
                 continue
-            del self._registered_names[device_id]
+            self._registered_names.pop(device_id, None)
             topic_id = Device("", device_id).topic_safe_id()
             try:
                 await self.mqtt.publish(
@@ -153,7 +153,11 @@ class HassRouter:
 
     async def _forget_devices_of_an_earlier_run(self) -> None:
         """Say that a device is gone if it left the account around a restart of the bridge."""
-        listed = {d.topic_safe_id() for d in self.state_manager.all_devices()} | {
+        listed = {
+            d.topic_safe_id()
+            for d in self.state_manager.all_devices()
+            if d.http_device_info is not None  # not one only the LAN still names
+        } | {
             Device("", device_id).topic_safe_id()
             for device_id in self.state_manager.api_client.listed_device_ids
         }
@@ -207,31 +211,7 @@ class HassRouter:
         # Retained so HA on restart sees current state, not the stale LWT.
         await self.mqtt.publish(AVAILABILITY_TOPIC, "online", retain=True)
 
-        # Publish initial state for all entities
-        for device in api_devices:
-            # One not read yet keeps what was last said of it until the first poll: after a
-            # restart, an offline device is not called online meanwhile.
-            if not (
-                device.reachability_is_known()
-                or device.sku in self.state_manager.COMMAND_ONLY_SKUS
-            ):
-                continue
-            try:
-                await self._publish_availability(device)
-            except Exception:
-                logger.exception("Could not publish the availability of %s", device)
-
-        for device in light_devices:
-            try:
-                await self._publish_light_state(device)
-            except Exception:
-                logger.exception("Could not publish the light state of %s", device)
-
-        for device in api_devices:
-            try:
-                await self._publish_extra_entity_states(device)
-            except Exception:
-                logger.exception("Could not publish the entity states of %s", device)
+        await self.notify_all_states()
 
         logger.info("Registration complete")
 
@@ -585,16 +565,25 @@ class HassRouter:
     # ------------------------------------------------------------------
 
     async def notify_device_state(self, device: Device) -> None:
-        """Publish current state for a device."""
-        await self._publish_availability(device)
-        if device.device_type() == DeviceType.LIGHT:
-            await self._publish_light_state(device)
+        """Publish current state for a device.
 
-        # Always publish extra entity states if registered
-        if device.id in self._registrations:
-            await self._publish_extra_entity_states(device)
+        Home Assistant shows the last state it got as soon as a device is available, so a
+        device that is back gets its state first.
+        """
+        online = device.is_online()
+        if not online:
+            await self._publish_availability(device, online)
+        try:
+            if device.device_type() == DeviceType.LIGHT:
+                await self._publish_light_state(device)
+            # Always publish extra entity states if registered
+            if device.id in self._registrations:
+                await self._publish_extra_entity_states(device)
+        finally:
+            if online:
+                await self._publish_availability(device, online)
 
-    async def _publish_availability(self, device: Device) -> None:
+    async def _publish_availability(self, device: Device, online: bool) -> None:
         """Say whether the device can be reached, for Home Assistant to grey it out if not.
 
         Retained, as the bridge's own is: an entity stays unavailable until both are known.
@@ -603,9 +592,15 @@ class HassRouter:
             return  # only devices the account lists have entities
         if self.state_manager.get_device_by_id(device.id) is not device:
             return  # dropped while its state was being read
+        if not (
+            device.poll_tried
+            or device.reachability_is_known()
+            or device.sku in self.state_manager.COMMAND_ONLY_SKUS
+        ):
+            return  # what was last said of it stands until it has been polled
         await self.mqtt.publish(
             device_availability_topic(device.topic_safe_id()),
-            "online" if device.is_online() else "offline",
+            "online" if online else "offline",
             retain=True,
         )
 
@@ -622,8 +617,10 @@ class HassRouter:
             )
 
     async def notify_all_states(self) -> None:
-        """Publish state for all devices."""
+        """Publish state for all the account's devices."""
         for device in self.state_manager.all_devices():
+            if device.http_device_info is None:
+                continue
             try:
                 await self.notify_device_state(device)
             except Exception as exc:
