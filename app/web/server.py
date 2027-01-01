@@ -109,11 +109,15 @@ def _canonical_host(host: str) -> str:
 
 
 def default_allowed_hosts(extra: frozenset[str] = frozenset()) -> frozenset[str]:
-    """Host names the UI answers to besides IP literals: localhost, this machine's name, extras."""
+    """Host names the UI answers to besides IP literals: localhost, this machine's name, extras.
+
+    A machine named `box.example.com` is also reached as `box`, which its network completes. No
+    web page arrives under that name: a public domain has a dot.
+    """
     name = socket.gethostname()
-    return frozenset(
-        _canonical_host(h) for h in {"localhost", name, f"{name}.local", *extra}
-    )
+    short = name.partition(".")[0]
+    own = {n for label in (name, short) if label for n in (label, f"{label}.local")}
+    return frozenset(_canonical_host(h) for h in {"localhost", *own, *extra})
 
 
 def _host_allowed(host: str | None, allowed_hosts: frozenset[str]) -> bool:

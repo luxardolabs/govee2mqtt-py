@@ -525,3 +525,41 @@ def test_host_allowed_rules() -> None:
     assert not _host_allowed("evil.example", allowed)
     assert not _host_allowed(None, allowed)
     assert {"localhost"} <= default_allowed_hosts()
+
+
+@pytest.mark.parametrize(
+    ("host", "status"),
+    [
+        ("box.example.com", 200),
+        ("box", 200),
+        ("BOX:8056", 200),
+        ("box.local", 200),
+        ("box.example.com.local", 200),
+        ("example.com", 403),
+        ("box.example.org", 403),
+        ("box.evil.com", 403),
+        ("evil.box", 403),
+        ("box.local.evil.com", 403),
+        ("boxx", 403),
+        ("bo", 403),
+    ],
+)
+async def test_a_machine_is_reached_by_its_full_and_its_short_name_only(
+    host: str,
+    status: int,
+    tmp_path: Path,
+    aiohttp_client: AiohttpClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.web.server.socket.gethostname", lambda: "box.example.com")
+    client = await aiohttp_client(_make_test_app(tmp_path))
+    response = await client.get("/api/devices", headers={"Host": host})
+    assert response.status == status
+
+
+@pytest.mark.parametrize("name", ["", ".example.com"])
+def test_a_machine_without_a_first_label_adds_no_empty_name(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.web.server.socket.gethostname", lambda: name)
+    assert not {"", ".local"} & default_allowed_hosts()
